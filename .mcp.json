@@ -2,8 +2,8 @@
   "mcpServers": {
     "onenote": {
       "type": "stdio",
-      "command": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", "C:\\Code\\OneNote MCP\\server\\ncp-server.ps1"]
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", "server\\ncp-server.ps1"]
     }
   }
 }

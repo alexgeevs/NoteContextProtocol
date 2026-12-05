@@ -67,6 +67,8 @@ Coordinates are page points (1/72 inch) measured from the page's top-left corner
   which also keeps it compatible with Smart App Control.
 
 ## Setup
+An AI agent can do this for you: point it at [AGENTS.md](AGENTS.md).
+
 1. Clone the repository.
 2. Copy `config/ncp.config.example.json` to `config/ncp.config.json` and edit it:
    - output, backup and log folders;
@@ -81,8 +83,8 @@ Coordinates are page points (1/72 inch) measured from the page's top-left corner
    ```
    Optionally add `-ConfigPath <file>`, or set the `NCP_CONFIG` environment variable.
 
-   **Claude Code:** the repository's `.mcp.json` registers the server when Claude Code is opened
-   in this folder. Adjust the path in it if you cloned somewhere other than `C:\Code\OneNote MCP`.
+   **Claude Code:** the repository's `.mcp.json` registers the server (by relative path) when Claude
+   Code is started from the repository folder.
 
    **Claude Desktop:** add the same command under `mcpServers` in `claude_desktop_config.json`.
 
@@ -111,6 +113,7 @@ rendered with Windows' built-in `Windows.Data.Pdf`. The `docs/` folder has the r
 these choices:
 - `docs/findings-desktop-com.md`: what the COM API can and cannot do, with experiments.
 - `docs/research-unofficial-protocols.md`: Graph InkML, the `.one` file format, and FSSHTTP.
+- `docs/official-connector-comparison.md`: what the official connector offers, and what NCP adds.
 - `docs/user-inputs.md`: the original requirements.
 
 ## Repository layout
@@ -127,3 +130,12 @@ docs/                     research and requirements
 ## Contributing
 Issues and pull requests are welcome. Please test write changes against a throwaway section,
 never against real notes.
+
+## Licence
+Copyright (C) 2026 Alex Sergeev. NCP is free software under the
+[GNU Affero General Public License v3.0 or later](LICENSE). You may use, study, change and share it.
+If you distribute a modified version, or run one as a service others can use, you must publish its
+source under the same licence.
+
+NCP is an independent project and is not affiliated with or endorsed by Microsoft. OneNote is a
+trademark of Microsoft Corporation.
