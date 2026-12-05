@@ -1,11 +1,10 @@
-# NCP
-A context protocol for OneNote, fixing issues with the official Microsoft version.
+# NoteContextProtocol
+A MCP (Model Context Protocol) for OneNote, fixing issues with the official Microsoft version.
 
 NCP is an [MCP](https://modelcontextprotocol.io) server that lets AI models (Claude, ChatGPT/Codex, and
 any other MCP client) read and write **OneNote** through the OneNote desktop app on Windows.
 
-The official OneNote connectors go through Microsoft Graph, which drops what matters most in
-hand-written notes. NCP sees the page the way you do:
+The official OneNote connectors go through Microsoft Graph. However, NCP improves the following areas:
 
 - **Handwriting.** Pen strokes with their real colours and widths, rendered sharp enough that the
   thinnest pen stays legible. Highlighter is detected too.
@@ -15,8 +14,10 @@ hand-written notes. NCP sees the page the way you do:
   overlaps and duplicates, takes a backup first, verifies the result, and returns before and after
   images.
 
-Status: **v0.2. The read and write sides both work** and are tested on real notebooks.
+Working as of 05/12/2026, for both reading and writing pages.
 
+
+####
 ## What a model can do
 
 ### Read
@@ -127,15 +128,15 @@ spikes/                   early experiments, kept for reference
 docs/                     research and requirements
 ```
 
+
+#####
 ## Contributing
-Issues and pull requests are welcome. Please test write changes against a throwaway section,
-never against real notes.
+I do believe that helpful contributions will be beneficial.
 
 ## Licence
 Copyright (C) 2026 Alex Sergeev. NCP is free software under the
 [GNU Affero General Public License v3.0 or later](LICENSE). You may use, study, change and share it.
-If you distribute a modified version, or run one as a service others can use, you must publish its
-source under the same licence.
 
-NCP is an independent project and is not affiliated with or endorsed by Microsoft. OneNote is a
+NCP (not to be confused with MCP, although NCP is an MCP), is an independent project and is not affiliated with or endorsed by Microsoft. OneNote is a
 trademark of Microsoft Corporation.
+There is ABSOLUTELY NO WARRANTY!!! Be very careful of prompt injection in your notes, as well as elsewhere. Set permissions only as needed, and have it offline unless you know what you are doing.
