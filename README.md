@@ -8,7 +8,7 @@ The official OneNote connectors go through Microsoft Graph. However, NCP improve
 
 - **Handwriting:** real pen colours and widths, sharp enough to read the thinnest pen.
 - **Layout:** the exact position of everything on the page.
-- **Images and PDFs:** full resolution, never squashed.
+- **Images and PDFs:** high resolution, not modified.
 - **Careful writing:** a backup first, no overlaps or duplicates, and before/after pictures of
   every change.
 
