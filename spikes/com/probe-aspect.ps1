@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # READ-ONLY: compares displayed Size with stored binary pixel dimensions for every image on a page.
 param([string]$PageXml)
 $ErrorActionPreference = 'Stop'

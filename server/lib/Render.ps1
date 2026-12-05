@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Page compositor (WPF). Draws a page model in page points at a chosen DPI.
 # Ink comes from ISF via System.Windows.Ink; images use the full-resolution stored binaries.
 Add-Type -AssemblyName PresentationCore, WindowsBase, PresentationFramework

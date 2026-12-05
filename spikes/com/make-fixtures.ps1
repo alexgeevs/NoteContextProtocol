@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Builds local test fixtures: a PNG with fine lines, and a 2-page vector PDF with hairlines/small text.
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot 'fixtures'; New-Item -ItemType Directory -Force $dir | Out-Null

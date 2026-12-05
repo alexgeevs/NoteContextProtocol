@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Full local backup: publishes every open notebook as a OneNote package (.onepkg).
 # Run in Windows PowerShell 5.1:  powershell.exe -NoProfile -STA -File tools\Backup-NcpNotebooks.ps1 [-OutDir <folder>]
 # Restore: double-click a .onepkg (OneNote opens it as a separate local notebook copy).

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Thin wrapper over the OneNote desktop COM API (OneNote.Application, xs2013 schema).
 # Must run in Windows PowerShell 5.1 (STA). See docs/findings-desktop-com.md for why.
 

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Starts the server as a child process and drives it over stdio like an MCP client would.
 # Usage: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-NcpSmoke.ps1 -Calls calls.json
 #   calls.json: [ { "name": "list_notebooks", "arguments": {} }, ... ]

@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # JSON helpers built on .NET Framework's JavaScriptSerializer.
 # PowerShell 5.1's ConvertTo-Json/ConvertFrom-Json unwrap single-element arrays and are slow,
 # so the server uses dictionaries/arrays end-to-end instead.

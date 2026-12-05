@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Turns OneNote page XML into a flat list of positioned items (page points, origin top-left).
 # Absolute items (page-level Outline/Image/InkDrawing/InsertedFile) use OneNote's own Position/Size.
 # Content flowed inside an Outline has no Position; its position is estimated by a simple

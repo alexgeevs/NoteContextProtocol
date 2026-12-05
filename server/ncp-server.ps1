@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # NCP — OneNote MCP server (stdio). Run with Windows PowerShell 5.1:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File ncp-server.ps1 [-ConfigPath path]
 # Protocol: newline-delimited JSON-RPC 2.0 on stdin/stdout. Nothing else may be written to stdout.

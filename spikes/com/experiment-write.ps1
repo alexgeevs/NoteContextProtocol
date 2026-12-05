@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Experiment: create "NCP Test" section in Alex's Notebook ONLY, write positioned content, publish in several formats.
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot; $fx = Join-Path $root 'fixtures'; $out = Join-Path $root 'exp1'; New-Item -ItemType Directory -Force $out | Out-Null

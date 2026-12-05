@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 param([string]$Out = "$PSScriptRoot\probe")
 # READ-ONLY probe of the OneNote desktop COM API. Only GetHierarchy and GetPageContent are called.
 $ErrorActionPreference = 'Stop'

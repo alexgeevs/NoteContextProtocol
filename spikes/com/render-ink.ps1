@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # READ-ONLY: fetches InkDrawing binaries and renders them with WPF at page coordinates.
 param([string]$PageXml, [double]$Dpi = 300, [string]$OutPng)
 $ErrorActionPreference = 'Stop'

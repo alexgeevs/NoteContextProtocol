@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # MCP tool definitions and handlers (read side).
 
 function New-NcpSchema($Properties, [string[]]$Required = @()) {

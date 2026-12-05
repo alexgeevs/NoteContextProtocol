@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Write side: create sections/pages, insert PDFs (attachment + printout), files, images and text
 # at chosen coordinates. Every write: permission check -> overlap/duplicate checks -> page backup
 # -> write -> read back and verify -> change log entry -> before/after images of the change area.

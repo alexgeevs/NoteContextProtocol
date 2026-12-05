@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 $ErrorActionPreference = 'Stop'
 $out = Join-Path $PSScriptRoot 'exp1'
 $app = New-Object -ComObject OneNote.Application

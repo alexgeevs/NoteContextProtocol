@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Alex Sergeev
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # READ-ONLY: GetHierarchy + GetPageContent + GetBinaryPageContent only. Never writes to OneNote.
 $ErrorActionPreference = 'Stop'
 $out = Join-Path $PSScriptRoot 'stat'; New-Item -ItemType Directory -Force $out | Out-Null
