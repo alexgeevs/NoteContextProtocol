@@ -63,11 +63,47 @@ Publish output reliably. See `spikes/com/results/publish-pdf-page1.png`.
 A useful second check would be a real screenshot of the OneNote window (NavigateTo +
 zoom + capture). It is not yet tested.
 
+## Experiment 3: real handwriting (STAT0004 Week 7, read-only)
+
+The user opened STAT0004 (UCL SharePoint) in the desktop app for testing. Only
+GetHierarchy, GetPageContent and GetBinaryPageContent were called, so nothing was written.
+No notebook content is committed to this repo.
+
+- Week 7 "Untitled page": 174 `InkDrawing` elements, 1 Image (a screenshot with
+  `OCRText`/`OCRToken` = OneNote's own OCR), 1 Outline.
+- Each `InkDrawing` has `Position`, `Size` (pt), `objectID`, `lastModifiedTime` and a
+  `CallbackID`. `GetBinaryPageContent` returns **ISF** (Ink Serialized Format; header
+  `00 D2 01 …`), which WPF `System.Windows.Ink.StrokeCollection` loads directly.
+- **ISF coordinates are absolute page coordinates.** WPF bounds × 72/96 equal the XML
+  Position to within about half a pen width (for example 392.85 DIP × 0.75 = 294.6 pt vs XML
+  x = 295.15). The renderer can therefore draw strokes as-is, scaled pt→px.
+- Per-stroke DrawingAttributes give colour, width, height, tip and `IsHighlighter`.
+  On this page: black 1.0 pt ×137, cyan 1.4 pt ×20, red 2.8 pt ×17, no highlighter.
+- WPF rendered all strokes cleanly at 150 dpi (render kept locally, not committed).
+- Ink drawn here sits on its own (no Outline parent), so the z-order and overlap checks
+  can use the XML boxes.
+
+## Experiment 4: the "square slides" bug (STAT0004 Week 5 "Plots challenge", read-only)
+
+- The printout images are stored as **1280×720 px (16:9)** but displayed with
+  `Size 570×540 isSetByUser="true"` (ratio 1.056). The uploader forced a fixed box,
+  which squashes every slide nearly square. 1280 px across 570 pt is also only about 160 dpi.
+- The images sit **inline inside an Outline/OE** (no own Position), which is how
+  OneNote lays out a printout that follows an attachment.
+- 3 of the images returned `0x8004200F`/COMException from GetBinaryPageContent: the
+  binary hasn't been downloaded to this machine yet. The MCP must report "not
+  available locally (sync pending)" rather than fail, and may trigger a sync/retry.
+
+**Rules for the writer that follow from this:**
+1. A printout image's Size is always computed from the source PDF page's own
+   width/height (MediaBox/CropBox, honouring /Rotate). Never use a fixed box.
+2. Render resolution is chosen per page (≥300 dpi default, configurable), never a fixed pixel width.
+3. After writing, read back every Image and assert stored px ratio ≈ displayed ratio
+   (tolerance 0.5 %), and that px/pt ≥ the configured dpi/72. Fail loudly otherwise.
+
 ## Not yet verified
 
-- **Ink.** The test notebook has no handwriting yet, and the MCP must not create ink. We
-  need a real handwritten test page (drawn by the user) to confirm the InkDrawing/ISF
-  structure, the coordinate units and highlighter flags.
+- Highlighter ink (no example yet) and ink with pressure/variable width.
 - Moving pages between sections / subpage level via `UpdateHierarchy`.
 - Behaviour on a page whose ink is on top of a printout (z-order, overlap warnings).
 - `SyncHierarchy` timing/feedback.
