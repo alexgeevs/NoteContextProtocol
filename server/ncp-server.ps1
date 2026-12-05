@@ -29,6 +29,7 @@ foreach ($t in $script:NcpTools) {
 
 if (-not $ConfigPath) { $ConfigPath = Join-Path (Split-Path -Parent $here) 'config\ncp.config.json' }
 $script:Config = Import-NcpConfig $ConfigPath
+$script:ConfigStamp = $null; Update-NcpConfigIfChanged   # remember the config file's timestamp for live reload
 $script:LogPath = Join-Path $script:Config.logDir ('server-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))
 $script:ServerVersion = '0.2.0'
 

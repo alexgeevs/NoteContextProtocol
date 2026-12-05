@@ -49,6 +49,19 @@ function Import-NcpConfig([string]$Path) {
     return $cfg
 }
 
+function Update-NcpConfigIfChanged {
+    # Re-reads the config file when it has changed (e.g. saved by tools\NcpSettings.ps1), so
+    # permission changes apply without restarting the MCP client. A broken file keeps the old config.
+    $p = $script:Config.configPath
+    if (-not $p -or -not (Test-Path -LiteralPath $p)) { return }
+    $stamp = (Get-Item -LiteralPath $p).LastWriteTimeUtc
+    if ($null -eq $script:ConfigStamp) { $script:ConfigStamp = $stamp; return }
+    if ($stamp -eq $script:ConfigStamp) { return }
+    $extra = @{}; if (Get-Variable -Name Remote -Scope Script -ValueOnly -ErrorAction SilentlyContinue) { $extra.RemotePolicy = $true }
+    try { $script:Config = Import-NcpConfig $p @extra; $script:ConfigStamp = $stamp; if (Get-Command Write-NcpLog -ErrorAction SilentlyContinue) { Write-NcpLog 'config reloaded' } }
+    catch { if (Get-Command Write-NcpLog -ErrorAction SilentlyContinue) { Write-NcpLog "config reload failed, keeping previous: $_" } }
+}
+
 function Get-NcpPermission($Config, [string]$Notebook, [string]$Section) {
     # Returns @{ read = bool; write = string[] } for the given location. Section may be '' for notebook level.
     $scopePath = if ($Section) { "$Notebook/$Section" } else { $Notebook }

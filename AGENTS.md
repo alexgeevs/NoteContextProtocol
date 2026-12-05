@@ -21,13 +21,20 @@ powershell.exe -NoProfile -STA -Command "$a = New-Object -ComObject OneNote.Appl
 ```
 This should print the names of the open notebooks.
 
-## 2. Get the code
+## 2. PowerShell script policy
+Windows blocks scripts by default (`Restricted`). All commands here pass `-ExecutionPolicy Bypass`,
+which applies to that one process only and changes no setting; keep it in the client
+configuration too, or the server will not start. If the user prefers to change the policy
+instead (*Settings → System → For developers → PowerShell*, i.e. `RemoteSigned` for the current
+user), the flag can be dropped; ask them, and never change the machine-wide policy. Code from a
+downloaded ZIP may also need `Unblock-File` under `RemoteSigned`.
+## 3. Get the code
 Clone or download the repository to a folder the user chooses, for example `C:\Code\NCP`.
 Below, `<repo>` means that folder.
 
-## 3. Create the configuration
+## 4. Create the configuration
 Copy `config\ncp.config.example.json` to `config\ncp.config.json` (this file is git-ignored),
-then **ask the user** where the model may write. Recommended starting point: everything readable,
+then **ask the user** where the model may write. The user can also do this in the settings window: `powershell -ExecutionPolicy Bypass -STA -File <repo>\tools\NcpSettings.ps1`. Recommended starting point: everything readable,
 and writes allowed in one test section only.
 ```json
 {
@@ -44,7 +51,7 @@ and writes allowed in one test section only.
   `delete_inserted`, or `"*"` for all.
 - Optional: `outputDir`, `backupDir`, `logDir`. These default to folders under `%LOCALAPPDATA%\NCP`.
 
-## 4. Register the server with the user's MCP client
+## 5. Register the server with the user's MCP client
 The server command (stdio transport) is:
 ```
 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<repo>\server\ncp-server.ps1"
@@ -70,7 +77,7 @@ environment variable). `-STA` is required.
 
 Do not expose the server to the network. It is designed to run locally, launched by the client.
 
-## 5. Verify
+## 6. Verify
 1. Smoke test without a client (read-only):
    ```
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "<repo>\tests\Invoke-NcpSmoke.ps1" -CallJson '[{"name":"list_notebooks","arguments":{}}]'
@@ -80,7 +87,7 @@ Do not expose the server to the network. It is designed to run locally, launched
 3. Optionally, test a write in the test section only: `create_page`, then `insert_text`, then
    check the before/after images the tool returns.
 
-## 6. Recommend a backup
+## 7. Recommend a backup
 Before the user lets a model write to real notes, offer to run the full backup (it writes one
 `.onepkg` per open notebook to `<repo>\backups\`):
 ```
@@ -90,6 +97,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<repo>\tools\Backu
 ## Troubleshooting
 | Symptom | Cause and fix |
 |---|---|
+| "Running scripts is disabled on this system" | The execution policy is `Restricted`. See step 2. |
 | `0x80004005` or "Unexpected HRESULT" from COM | Running under PowerShell 7 instead of Windows PowerShell 5.1. Use the full path above. |
 | `0x8004200F` for an image or ink | That content has not downloaded to this computer yet. Run the `sync` tool, wait, and retry. |
 | No notebooks listed | OneNote is not signed in, or the notebooks are not open in the desktop app. |

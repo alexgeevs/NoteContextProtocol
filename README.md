@@ -68,44 +68,45 @@ Coordinates are page points (1/72 inch) measured from the page's top-left corner
   which also keeps it compatible with Smart App Control.
 
 ## Setup
-An AI agent can do this for you: point it at [AGENTS.md](AGENTS.md).
+You need Windows and the OneNote desktop app, signed in with your notebooks open. Setup takes
+about five minutes, and you can ask your AI app to do it for you by pointing it at [AGENTS.md](AGENTS.md).
 
-1. Clone the repository.
-2. Copy `config/ncp.config.example.json` to `config/ncp.config.json` and edit it:
-   - output, backup and log folders;
-   - permissions as `scope` rules matched against `Notebook/Section`, where the **last** matching rule wins;
-   - `read: false` hides a location;
-   - `write` lists the allowed operations (`create_section`, `create_page`, `insert`, `delete_inserted`), or `"*"` for all of them.
+**1. Download NCP.** Clone this repository, or use *Code → Download ZIP* and extract it somewhere
+permanent, such as `C:\Code\NCP`. If you used the ZIP, right-click the ZIP file → *Properties* →
+tick *Unblock* before extracting, so that Windows trusts the scripts inside.
 
-   Start with writes allowed in a single test section.
-3. Register the server with your MCP client. The command is:
-   ```
-   C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<repo>\server\ncp-server.ps1"
-   ```
-   Optionally add `-ConfigPath <file>`, or set the `NCP_CONFIG` environment variable.
-
-   **Claude Code:** the repository's `.mcp.json` registers the server (by relative path) when Claude
-   Code is started from the repository folder.
-
-   **Claude Desktop:** add the same command under `mcpServers` in `claude_desktop_config.json`.
-
-   **Codex app / Codex CLI (OpenAI):** run
-   `codex mcp add onenote -- <the command above>`, or add this to `%USERPROFILE%\.codex\config.toml`:
-   ```toml
-   [mcp_servers.onenote]
-   command = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-   args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", 'C:\path\to\repo\server\ncp-server.ps1']
-   startup_timeout_sec = 60
-   tool_timeout_sec = 900
-   ```
-4. Restart the client and ask it to list your OneNote notebooks.
-
-## Testing
-`tests/Invoke-NcpSmoke.ps1` starts the server and drives it over stdio the way a client does:
+**2. About PowerShell's script policy.** Windows blocks PowerShell scripts by default. The commands
+below include `-ExecutionPolicy Bypass`, which allows our scripts for that one run only and changes
+no setting. (Microsoft does not treat this policy as a security boundary; Smart App Control and
+Defender still apply.) If you prefer, turn on *Settings → System → For developers → PowerShell*
+once instead, and leave `-ExecutionPolicy Bypass` out.
+**3. Choose what the AI may do.** In File Explorer, right-click the NCP folder → *Open in Terminal*,
+and run
 ```
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\Invoke-NcpSmoke.ps1 -CallJson '[{"name":"list_notebooks","arguments":{}}]'
+powershell -ExecutionPolicy Bypass -STA -File tools\NcpSettings.ps1
 ```
+A window opens with your notebooks and sections. Set the default (we suggest *Read only*), then
+allow writing only where you want it, for example one test section to start with. Press *Save*.
+The same window has a *Change log* tab, where you can review everything an AI has changed, with
+before and after pictures and the backup taken before each change.
 
+**4. Connect your AI app.**
+- **Claude Code:** start Claude Code in the NCP folder. It finds the server by itself
+  (`.mcp.json`) and asks you to approve it.
+- **Codex app or Codex CLI:** run this once, with your NCP folder in place of `C:\Code\NCP`:
+  ```
+  codex mcp add onenote -- powershell -NoProfile -ExecutionPolicy Bypass -STA -File "C:\Code\NCP\server\ncp-server.ps1"
+  ```
+- **Claude Desktop:** *Settings → Developer → Edit Config*, and add:
+  ```json
+  { "mcpServers": { "onenote": { "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", "C:\\Code\\NCP\\server\\ncp-server.ps1"] } } }
+  ```
+
+**5. Try it.** Restart the app and ask: *"List my OneNote notebooks."* Then try *"Print my most
+recent page"* to see your handwriting come through.
+
+Something not working? [AGENTS.md](AGENTS.md) has the details and a troubleshooting table.
 ## How it works
 NCP drives the OneNote desktop app's COM API, using the 2013 XML schema. Page XML gives every
 item's position. Ink comes as ISF binaries, which are decoded with WPF's `StrokeCollection`. A WPF

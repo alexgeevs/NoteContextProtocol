@@ -128,6 +128,7 @@ function New-NcpImageContent([string]$Path) {
 # ---------- handlers ----------
 
 function Invoke-NcpTool([string]$Name, $Arguments) {
+    Update-NcpConfigIfChanged
     switch ($Name) {
         'list_notebooks' { return Invoke-NcpListNotebooks }
         'list_pages' { return Invoke-NcpListPages (Get-NcpArg $Arguments 'section_id') }
