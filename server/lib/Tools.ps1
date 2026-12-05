@@ -132,6 +132,14 @@ function Invoke-NcpTool([string]$Name, $Arguments) {
         'export_page_files' { return Invoke-NcpExportFiles (Get-NcpArg $Arguments 'page_id') (Get-NcpArg $Arguments 'kinds' @('file', 'image', 'printout')) }
         'print_page' { return Invoke-NcpPrintPage $Arguments }
         'render_area' { return Invoke-NcpRenderArea $Arguments }
+        'create_section' { return Invoke-NcpCreateSection $Arguments }
+        'create_page' { return Invoke-NcpCreatePage $Arguments }
+        'insert_pdf' { return Invoke-NcpInsertPdf $Arguments }
+        'insert_file' { return Invoke-NcpInsertFile $Arguments }
+        'insert_image' { return Invoke-NcpInsertImage $Arguments }
+        'insert_text' { return Invoke-NcpInsertText $Arguments }
+        'delete_inserted' { return Invoke-NcpDeleteInserted $Arguments }
+        'list_changes' { return Invoke-NcpListChanges $Arguments }
         default { throw "Unknown tool: $Name" }
     }
 }

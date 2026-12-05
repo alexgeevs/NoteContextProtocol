@@ -12,11 +12,13 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'lib\Render.ps1')
 . (Join-Path $here 'lib\PageModel.ps1')
 . (Join-Path $here 'lib\Tools.ps1')
+. (Join-Path $here 'lib\Write.ps1')
+$script:NcpTools = @($script:NcpTools) + @($script:NcpWriteTools)
 
 if (-not $ConfigPath) { $ConfigPath = Join-Path (Split-Path -Parent $here) 'config\ncp.config.json' }
 $script:Config = Import-NcpConfig $ConfigPath
 $script:LogPath = Join-Path $script:Config.logDir ('server-{0}.log' -f (Get-Date -Format 'yyyyMMdd'))
-$script:ServerVersion = '0.1.0'
+$script:ServerVersion = '0.2.0'
 
 function Write-NcpLog([string]$Message) {
     try { [IO.File]::AppendAllText($script:LogPath, ('{0:o} {1}{2}' -f [DateTime]::UtcNow, $Message, [Environment]::NewLine)) } catch { }
@@ -48,7 +50,7 @@ function Invoke-NcpRequest($Request) {
                 protocolVersion = $version
                 capabilities = [ordered]@{ tools = [ordered]@{ listChanged = $false } }
                 serverInfo = [ordered]@{ name = 'ncp-onenote'; version = $script:ServerVersion }
-                instructions = 'OneNote access through the desktop app, including handwriting. Coordinates are page points (1/72 inch) from the page top-left. Typical flow: list_notebooks -> list_pages -> read_page -> print_page -> render_area for detail.'
+                instructions = 'OneNote access through the desktop app, including handwriting. Coordinates are page points (1/72 inch) from the page top-left. Typical flow: list_notebooks -> list_pages -> read_page -> print_page -> render_area for detail. Writing: follow the user''s existing notebook structure and naming; look at the page (print_page) before choosing coordinates; check the before/after images each write returns. Handwriting can never be written, moved or deleted, and only content this server inserted can be deleted.'
             }
         }
         'ping' { return @{} }
