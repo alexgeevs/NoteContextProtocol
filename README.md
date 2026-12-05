@@ -5,8 +5,7 @@ NCP is an MCP server that reads OneNote through the **desktop app** (COM API), s
 what the official connector cannot: **handwriting (ink strokes with real colours and pen
 widths), exact positions of every item, and full-resolution images and printouts**.
 
-Status: **read side working** (v0.1). Writing (inserting files, PDF printouts, images and
-text at chosen coordinates, with backups, a change log and before/after images) is next.
+Status: **read and write sides working** (v0.2). Writes: create sections/pages, insert PDFs (attachment + exact-dpi printouts), files, images and text at chosen coordinates, with page backups, a change log and before/after images of the whole change.
 
 ## Requirements
 - Windows with OneNote for Microsoft 365 / 2016 desktop, signed in, with the notebooks open.
@@ -18,7 +17,7 @@ text at chosen coordinates, with backups, a change log and before/after images) 
 |---|---|
 | `list_notebooks` | Notebooks → section groups → sections, with IDs and allowed write operations |
 | `list_pages` | Pages of a section in order, with subpage level |
-| `search_pages` | OneNote's own search (typed text, image OCR, recognised handwriting) |
+| `search_pages` | OneNote's own search (typed text, image OCR, recognised handwriting); `scope_id` narrows to a notebook/section, `match` = all_words / phrase / any_word; hits include a snippet |
 | `sync` | Sync a notebook/section/page now (also automatic on first use per notebook) |
 | `read_page` | Manifest: every item with position/size in page points, ink stats, overlaps |
 | `get_page_text` | Typed text ordered top-to-bottom by text-box position |

@@ -107,18 +107,59 @@ function Test-NcpPlacement($Model, $Rect, $Arguments) {
     return $warnings
 }
 
-function Get-NcpChangeRect($Rect, [double]$MaxH = 1000) {
-    $m = 24.0
-    return @{ x = [Math]::Max(0, $Rect.x - $m); y = [Math]::Max(0, $Rect.y - $m); w = $Rect.w + 2 * $m; h = [Math]::Min($Rect.h, $MaxH) + 2 * $m }
+function Get-NcpSheetLayout($View) {
+    # Splits a tall change area into roughly page-shaped segments laid out in a grid, so the
+    # WHOLE change fits one image (e.g. an 8-page printout becomes 4 x 2 columns).
+    $maxEdge = [double]$script:Config.render.maxImageEdge
+    $segH = [Math]::Max(300.0, [Math]::Min($View.h, $View.w * 1.45))
+    $n = [int][Math]::Max(1, [Math]::Ceiling($View.h / $segH - 0.001))
+    $cols = [int][Math]::Min($n, [Math]::Max(1, [Math]::Ceiling([Math]::Sqrt($n * $segH / $View.w))))
+    $rows = [int][Math]::Ceiling($n / $cols)
+    $gap = 16.0
+    $dpi = [Math]::Min(150.0, $maxEdge * 72.0 / [Math]::Max($cols * $View.w + ($cols - 1) * $gap, $rows * $segH + ($rows - 1) * $gap))
+    return @{ segH = $segH; n = $n; cols = $cols; rows = $rows; gap = $gap; dpi = $dpi }
+}
+
+function New-NcpChangeSheet([string]$PageId, $Model, $View, $Layout, [string]$OutPath, [switch]$Boxes) {
+    $L = $Layout; $s = $L.dpi / 72.0
+    $segDir = Join-Path ([IO.Path]::GetDirectoryName($OutPath)) 'segments'
+    $name = [IO.Path]::GetFileNameWithoutExtension($OutPath)
+    $parts = @(); $missing = @()
+    for ($i = 0; $i -lt $L.n; $i++) {
+        $r = @{ x = $View.x; y = $View.y + $i * $L.segH; w = $View.w; h = [Math]::Min($L.segH, $View.y + $View.h - ($View.y + $i * $L.segH)) }
+        $res = Invoke-NcpRender -PageId $PageId -Model $Model -Rect $r -Dpi $L.dpi -OutPath (Join-Path $segDir ('{0}-{1:D2}.png' -f $name, ($i + 1))) -Grid -Boxes:$Boxes -GridStep $script:Config.render.gridStepPt
+        $parts += $res; $missing += @($res.missingItems)
+    }
+    if ($L.n -eq 1) { Copy-Item -LiteralPath $parts[0].path -Destination $OutPath -Force; $parts[0].path = $OutPath; $parts[0].segments = 1; return $parts[0] }
+    $cellW = [int][Math]::Ceiling($View.w * $s); $cellH = [int][Math]::Ceiling($L.segH * $s); $g = [int][Math]::Ceiling($L.gap * $s)
+    $W = $L.cols * $cellW + ($L.cols - 1) * $g; $H = $L.rows * $cellH + ($L.rows - 1) * $g
+    $dv = New-Object Windows.Media.DrawingVisual; $dc = $dv.RenderOpen()
+    $dc.DrawRectangle((New-Object Windows.Media.SolidColorBrush([Windows.Media.Color]::FromRgb(90, 90, 90))), $null, (New-Object Windows.Rect(0, 0, $W, $H)))
+    for ($i = 0; $i -lt $parts.Count; $i++) {
+        $c = $i % $L.cols; $rw = [Math]::Floor($i / $L.cols)
+        $bmp = New-NcpBitmapFromBytes ([IO.File]::ReadAllBytes($parts[$i].path))
+        $dc.DrawImage($bmp, (New-Object Windows.Rect(($c * ($cellW + $g)), ($rw * ($cellH + $g)), $parts[$i].widthPx, $parts[$i].heightPx)))
+    }
+    $dc.Close()
+    $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap($W, $H, 96, 96, [Windows.Media.PixelFormats]::Pbgra32); $rtb.Render($dv)
+    $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+    $fs = [IO.File]::Create($OutPath); try { $enc.Save($fs) } finally { $fs.Close() }
+    return [ordered]@{ path = $OutPath; widthPx = $W; heightPx = $H; dpi = [Math]::Round($L.dpi, 1); segments = $L.n
+        layout = "$($L.cols) columns x $($L.rows) rows, read left to right then down; each column continues the previous one (y increases)"
+        area = [ordered]@{ x = [Math]::Round($View.x, 2); y = [Math]::Round($View.y, 2); w = [Math]::Round($View.w, 2); h = [Math]::Round($View.h, 2) }
+        missingItems = @($missing | Select-Object -Unique) }
 }
 
 function Invoke-NcpBeforeAfter([string]$PageId, $Loc, $ModelBefore, $ModelAfter, $Rect, [string]$Purpose) {
+    # The view covers the WHOLE change plus some context above it (what it was placed next to).
     $dir = Get-NcpOutFolder $Loc $Purpose
-    $view = Get-NcpChangeRect $Rect
-    $dpi = [Math]::Min(150.0, [double]$script:Config.render.maxImageEdge * 72.0 / [Math]::Max($view.w, $view.h))
+    $m = 24.0; $above = 120.0
+    $x1 = [Math]::Max(0, $Rect.x - $m); $y1 = [Math]::Max(0, $Rect.y - $above)
+    $view = @{ x = $x1; y = $y1; w = [Math]::Max(200, $Rect.w + ($Rect.x - $x1) + $m); h = ($Rect.y + $Rect.h + $m) - $y1 }
+    $layout = Get-NcpSheetLayout $view
     $script:BinaryCache = @{}; $script:InkCache = @{}
-    $before = Invoke-NcpRender -PageId $PageId -Model $ModelBefore -Rect $view -Dpi $dpi -OutPath (Join-Path $dir 'before.png') -Grid -GridStep $script:Config.render.gridStepPt
-    $after = Invoke-NcpRender -PageId $PageId -Model $ModelAfter -Rect $view -Dpi $dpi -OutPath (Join-Path $dir 'after.png') -Grid -Boxes -GridStep $script:Config.render.gridStepPt
+    $before = New-NcpChangeSheet $PageId $ModelBefore $view $layout (Join-Path $dir 'before.png')
+    $after = New-NcpChangeSheet $PageId $ModelAfter $view $layout (Join-Path $dir 'after.png') -Boxes
     return @{ folder = $dir; before = $before; after = $after }
 }
 
@@ -271,8 +312,8 @@ function Invoke-NcpInsert([string]$PageId, $Arguments, [string]$Kind, [scriptblo
         page = $modelBefore.title; notebook = $loc.notebook; section = $loc.section
         inserted = $plan.details; occupies = $plan.rect; newObjectIds = @($new.Keys)
         verification = $checks; verified = ($failed.Count -eq 0)
-        warnings = $warnings; backup = $backup; images = [ordered]@{ before = $ba.before.path; after = $ba.after.path; area = $ba.after.area }
-        notes = @('The images show the change area before and after (grid in page points; new items boxed). Check the after image before continuing.')
+        warnings = $warnings; backup = $backup; images = [ordered]@{ before = $ba.before.path; after = $ba.after.path; area = $ba.after.area; dpi = $ba.after.dpi; layout = $ba.after.layout }
+        notes = @('The two images show the whole change area (plus context above it) before and after: grid in page points, new items boxed. Tall changes are split into columns read left to right. Check the after image before continuing; use render_area for detail.')
     }
     if ($failed.Count) { $result.notes += 'Verification failed for some images: see verification.' }
     return @{ text = (ConvertTo-NcpJson $result); images = @($ba.before.path, $ba.after.path) }

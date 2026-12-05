@@ -17,8 +17,12 @@ $script:NcpTools = @(
     },
     [ordered]@{
         name = 'search_pages'
-        description = "Search page text using OneNote's own index (typed text, OCR of images and, where OneNote has recognised it, handwriting). Optionally limit to a notebook or section ID."
-        inputSchema = New-NcpSchema ([ordered]@{ query = @{ type = 'string' }; scope_id = @{ type = 'string'; description = 'Notebook or section ID (optional).' } }) @('query')
+        description = "Search page text using OneNote's own index (typed text, OCR of images and, where OneNote has recognised it, handwriting). By default the words may appear anywhere on a page, so multi-word searches over a whole notebook can hit unrelated pages: narrow with scope_id (notebook, section group or section) and/or match='phrase' (the exact words together). Each hit includes a snippet showing where it matched."
+        inputSchema = New-NcpSchema ([ordered]@{
+            query = @{ type = 'string' }
+            scope_id = @{ type = 'string'; description = 'Notebook, section group or section ID to search within (default: everything readable).' }
+            match = @{ type = 'string'; enum = @('all_words', 'phrase', 'any_word'); description = 'all_words (default, OneNote''s behaviour: every word somewhere on the page), phrase (the words next to each other, in order), any_word (at least one word).' }
+        }) @('query')
     },
     [ordered]@{
         name = 'sync'
@@ -125,7 +129,7 @@ function Invoke-NcpTool([string]$Name, $Arguments) {
     switch ($Name) {
         'list_notebooks' { return Invoke-NcpListNotebooks }
         'list_pages' { return Invoke-NcpListPages (Get-NcpArg $Arguments 'section_id') }
-        'search_pages' { return Invoke-NcpSearch (Get-NcpArg $Arguments 'query') (Get-NcpArg $Arguments 'scope_id' '') }
+        'search_pages' { return Invoke-NcpSearch (Get-NcpArg $Arguments 'query') (Get-NcpArg $Arguments 'scope_id' '') ([string](Get-NcpArg $Arguments 'match' 'all_words')) }
         'sync' { $id = Get-NcpArg $Arguments 'id'; Invoke-NcpSync $id; return @{ text = (ConvertTo-NcpJson @{ synced = $id; note = 'OneNote syncs in the background; large changes may take a moment to arrive.' }) } }
         'read_page' { return Invoke-NcpReadPage (Get-NcpArg $Arguments 'page_id') ([bool](Get-NcpArg $Arguments 'include_ink_items' $false)) }
         'get_page_text' { return Invoke-NcpPageText (Get-NcpArg $Arguments 'page_id') }
@@ -179,18 +183,66 @@ function Invoke-NcpListPages([string]$SectionId) {
     return @{ text = (ConvertTo-NcpJson @{ section = $sec.section; notebook = $sec.notebook; pages = $pages }) }
 }
 
-function Invoke-NcpSearch([string]$Query, [string]$ScopeId) {
-    $doc = Find-NcpPagesXml $ScopeId $Query
+function Get-NcpSearchableText([string]$PageId) {
+    # Typed text, image OCR text and recognised handwriting of a page, as one plain string.
+    $doc = Get-NcpPageXml $PageId
     $ns = New-NcpNs $doc
-    $index = Get-NcpLocationIndex
-    $hits = @()
-    foreach ($pg in $doc.SelectNodes('//one:Page', $ns)) {
-        $loc = $index[$pg.ID]
-        if (-not $loc) { continue }
-        if (-not (Get-NcpPermission $script:Config $loc.notebook $loc.section).read) { continue }
-        $hits += [ordered]@{ id = $pg.ID; title = $pg.name; notebook = $loc.notebook; section = $loc.section; lastModified = $pg.lastModifiedTime }
+    $parts = New-Object System.Collections.Generic.List[string]
+    $t = $doc.DocumentElement.GetAttribute('name'); if ($t) { $parts.Add($t) }
+    foreach ($n in $doc.SelectNodes('//one:T', $ns)) { $parts.Add((ConvertFrom-NcpOneNoteHtml $n.InnerText)) }
+    foreach ($n in $doc.SelectNodes('//one:OCRText', $ns)) { $parts.Add($n.InnerText) }
+    foreach ($n in $doc.SelectNodes('//*[@recognizedText]')) { $parts.Add($n.GetAttribute('recognizedText')) }
+    return (($parts -join ' ') -replace '\s+', ' ')
+}
+
+function Get-NcpSnippet([string]$Text, [string[]]$Terms) {
+    foreach ($term in $Terms) {
+        $i = $Text.IndexOf($term, [StringComparison]::OrdinalIgnoreCase)
+        if ($i -ge 0) {
+            $a = [Math]::Max(0, $i - 60); $b = [Math]::Min($Text.Length, $i + $term.Length + 60)
+            return ($(if ($a -gt 0) { '...' } else { '' }) + $Text.Substring($a, $b - $a) + $(if ($b -lt $Text.Length) { '...' } else { '' }))
+        }
     }
-    return @{ text = (ConvertTo-NcpJson @{ query = $Query; results = $hits; note = "OneNote's index covers typed text and OCR; handwriting is only found where OneNote recognised it." }) }
+    return $null
+}
+
+function Invoke-NcpSearch([string]$Query, [string]$ScopeId, [string]$Match = 'all_words') {
+    if ($Match -notin 'all_words', 'phrase', 'any_word') { throw "match must be all_words, phrase or any_word." }
+    $words = @($Query -split '\s+' | Where-Object { $_ })
+    if (-not $words.Count) { throw 'query is empty.' }
+    # OneNote's FindPages matches pages containing all the words anywhere. any_word unions one
+    # search per word; phrase post-filters on the page's own text (typed, OCR, recognised ink).
+    $queries = if ($Match -eq 'any_word') { $words } else { @($Query) }
+    $index = Get-NcpLocationIndex
+    $found = [ordered]@{}
+    foreach ($q in $queries) {
+        $doc = Find-NcpPagesXml $ScopeId $q
+        $ns = New-NcpNs $doc
+        foreach ($pg in $doc.SelectNodes('//one:Page', $ns)) {
+            if ($found.Contains($pg.ID)) { continue }
+            $loc = $index[$pg.ID]
+            if (-not $loc) { continue }
+            if (-not (Get-NcpPermission $script:Config $loc.notebook $loc.section).read) { continue }
+            $found[$pg.ID] = [ordered]@{ id = $pg.ID; title = $pg.name; notebook = $loc.notebook; section = $loc.section; lastModified = $pg.lastModifiedTime }
+        }
+    }
+    $hits = @(); $dropped = 0
+    foreach ($h in $found.Values) {
+        $text = ''; try { $text = Get-NcpSearchableText $h.id } catch { }
+        if ($Match -eq 'phrase') {
+            $norm = ($Query -replace '\s+', ' ').Trim()
+            if ($text.IndexOf($norm, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $dropped++; continue }
+            $h.snippet = Get-NcpSnippet $text @($norm)
+        } else {
+            $h.snippet = Get-NcpSnippet $text $words
+            if (-not $h.snippet) { $h.snippet = '(matched in content this server cannot read as text, e.g. OneNote''s own ink recognition)' }
+        }
+        $hits += $h
+    }
+    $result = [ordered]@{ query = $Query; match = $Match; scope = $(if ($ScopeId) { $ScopeId } else { 'all readable notebooks' }); results = $hits
+        note = "OneNote's index covers typed text and OCR; handwriting is only found where OneNote recognised it." }
+    if ($dropped) { $result.phraseFilteredOut = "$dropped page(s) had all the words but not together as a phrase." }
+    return @{ text = (ConvertTo-NcpJson $result) }
 }
 
 function Get-NcpModelFor([string]$PageId) {
