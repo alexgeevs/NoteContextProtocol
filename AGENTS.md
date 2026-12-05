@@ -33,8 +33,12 @@ Clone or download the repository to a folder the user chooses, for example `C:\C
 Below, `<repo>` means that folder.
 
 ## 4. Create the configuration
-Copy `config\ncp.config.example.json` to `config\ncp.config.json` (this file is git-ignored),
-then **ask the user** where the model may write. The user can also do this in the settings window: `powershell -ExecutionPolicy Bypass -STA -File <repo>\tools\NcpSettings.ps1`. Recommended starting point: everything readable,
+The settings live in `%LOCALAPPDATA%\NCP\ncp.config.json`, outside the code folder, so that an AI
+working in the repository cannot change its own permissions. Do not create a config inside the
+repository. **Ask the user** where the model may write, and let them set it in the settings window
+(it creates the file on *Save*). Until it exists, NCP hides every notebook. To write it by hand
+instead, copy `config\ncp.config.example.json` there.
+Settings window: `powershell -ExecutionPolicy Bypass -STA -File <repo>\tools\NcpSettings.ps1`. Recommended starting point: everything readable,
 and writes allowed in one test section only.
 ```json
 {
@@ -62,7 +66,8 @@ The server command (stdio transport) is:
 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<repo>\server\ncp-server.ps1"
 ```
 Add `-ConfigPath "<file>"` to use a configuration file somewhere else (or set the `NCP_CONFIG`
-environment variable). `-STA` is required.
+environment variable). Older installs that have `config\ncp.config.json` in the repository keep
+using it until the user moves it to `%LOCALAPPDATA%\NCP`. `-STA` is required.
 
 - **Claude Code:** the repository's `.mcp.json` already registers the server when Claude Code is
   started in `<repo>`. To use it from other folders:
@@ -106,6 +111,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "<repo>\tools\Backu
 | `0x80004005` or "Unexpected HRESULT" from COM | Running under PowerShell 7 instead of Windows PowerShell 5.1. Use the full path above. |
 | `0x8004200F` for an image or ink | That content has not downloaded to this computer yet. Run the `sync` tool, wait, and retry. |
 | No notebooks listed | OneNote is not signed in, or the notebooks are not open in the desktop app. |
-| A location is missing | The configuration hides it (`read: false`). |
+| A location is missing, or nothing is listed | The configuration hides it (`read: false`), or there is no config yet: open the settings window and press *Save*. |
 | "Writing ... is not allowed" | The configuration does not allow that operation there. Ask the user before changing it. |
 | Server does not start in the client | Check the absolute path to `ncp-server.ps1`, and that `-STA` is present. Logs are in `%LOCALAPPDATA%\NCP\logs`. |

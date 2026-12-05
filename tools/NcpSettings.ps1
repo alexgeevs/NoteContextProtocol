@@ -3,9 +3,9 @@
 # NCP permissions editor (WPF). Run with Windows PowerShell 5.1:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File tools\NcpSettings.ps1 [-ConfigPath <file>]
 # Sets a default for everything, then overrides per notebook and per section. Saves the same
-# config/ncp.config.json the server reads (the server picks up changes on its next tool call).
+# settings file the server reads (the server picks up changes on its next tool call).
 param(
-    [string]$ConfigPath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'config\ncp.config.json'),
+    [string]$ConfigPath = '',   # default: the same file the server uses (see Resolve-NcpConfigPath)
     [string]$SnapshotPath = '',  # testing aid: render the window to a PNG and exit
     [int]$SnapshotTab = 0,
     [switch]$SelfTestDelete,    # testing aid: drive the delete confirmation dialog
@@ -15,6 +15,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Data
 $lib = Join-Path (Split-Path $PSScriptRoot -Parent) 'server\lib'
 . (Join-Path $lib 'Json.ps1'); . (Join-Path $lib 'Config.ps1'); . (Join-Path $lib 'OneNoteCom.ps1')
+$ConfigPath = Resolve-NcpConfigPath $ConfigPath (Split-Path $PSScriptRoot -Parent)
 
 $Ops = @('create_section', 'create_page', 'insert', 'delete_inserted', 'delete')
 $OrdinaryOps = @('create_section', 'create_page', 'insert', 'delete_inserted')   # what "*" grants; never 'delete'

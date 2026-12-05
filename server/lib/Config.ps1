@@ -27,6 +27,19 @@ $script:NcpDefaultConfig = @{
     )
 }
 
+function Resolve-NcpConfigPath([string]$Explicit, [string]$RepoRoot) {
+    # Where the settings live. New installs keep them in %LOCALAPPDATA%\NCP, outside the code folder,
+    # so a coding agent working in the repository cannot edit its own permissions. Installs that
+    # already have config\ncp.config.json in the repository keep using it until it is moved.
+    if ($Explicit) { return $Explicit }
+    if ($env:NCP_CONFIG) { return $env:NCP_CONFIG }
+    $user = Join-Path $env:LOCALAPPDATA 'NCP\ncp.config.json'
+    if (Test-Path -LiteralPath $user) { return $user }
+    $legacy = Join-Path $RepoRoot 'config\ncp.config.json'
+    if (Test-Path -LiteralPath $legacy) { return $legacy }
+    return $user
+}
+
 function Merge-NcpHashtable($Base, $Overlay) {
     $result = @{}
     foreach ($k in $Base.Keys) { $result[$k] = $Base[$k] }

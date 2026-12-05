@@ -121,7 +121,7 @@ function Assert-NcpHandwritingConsent($Arguments, [string]$Action, [string]$Wher
 function Get-NcpWritablePage([string]$PageId, [string]$Operation = 'insert') {
     $loc = Get-NcpAccessiblePage $PageId
     if (-not (Test-NcpWriteAllowed $script:Config $loc.notebook $loc.section $Operation)) {
-        throw "Writing ($Operation) is not allowed in '$($loc.notebook)/$($loc.section)' by the configuration. Ask the user to allow it in config/ncp.config.json."
+        throw "Writing ($Operation) is not allowed in '$($loc.notebook)/$($loc.section)' by the configuration. Ask the user to allow it in the NCP settings window (tools\NcpSettings.ps1)."
     }
     if ($loc.node.ParentNode -and $loc.node.ParentNode.GetAttribute('readOnly') -eq 'true') { throw 'This section is read-only in OneNote.' }
     return $loc
