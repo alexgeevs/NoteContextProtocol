@@ -8,3 +8,4 @@ backups/
 logs/
 *.onepkg
 
+config/ncp.config.json

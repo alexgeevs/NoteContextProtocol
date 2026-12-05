@@ -1,0 +1,20 @@
+{
+  "outputDir": "%LOCALAPPDATA%\\NCP\\out",
+  "backupDir": "%LOCALAPPDATA%\\NCP\\backups",
+  "logDir": "%LOCALAPPDATA%\\NCP\\logs",
+  "syncOnFirstUse": true,
+  "render": {
+    "maxImageEdge": 1568,
+    "minStrokePx": 2.0,
+    "minDpi": 150,
+    "maxDpi": 600,
+    "tileOverlapPt": 36,
+    "gridStepPt": 50,
+    "marginPt": 18
+  },
+  "permissions": [
+    { "scope": "*", "read": true, "write": [] },
+    { "scope": "My Notebook/Sandbox", "read": true, "write": ["*"] },
+    { "scope": "Private Journal*", "read": false, "write": [] }
+  ]
+}

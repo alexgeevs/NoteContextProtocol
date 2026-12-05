@@ -17,6 +17,18 @@ No UCL notebook is open in the desktop app, and none was touched.
   QuickFiling, OnHierarchyChange/OnNavigate events.
   → `SyncHierarchy` exists, so "sync when the MCP is called" is possible (requirement 24).
 
+## Build/runtime environment constraints (found 2026-12-05)
+
+- **Smart App Control is in enforce mode** (`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`
+  `VerifiedAndReputablePolicyState=1`). It blocks our own unsigned build outputs, both
+  `.exe` and, inconsistently, `.dll` loaded by the signed `dotnet.exe` host. Code
+  Integrity log events 3033/3077/3118. PowerShell 5.1 scripts (COM + WPF) are not blocked.
+- **OneNote's type library is registered for Win32 only** (`TypeLib\{0EA692EE-…}\1.1\0\Win32`
+  = `ONENOTE.EXE\3`), so 64-bit late binding (`dynamic`, PowerShell 7) fails in
+  `GetITypeInfoFromIDispatch` with 0x80004005. Fix: an early-bound `[ComImport]`
+  interface whose vtable order comes from that type library (CLSID
+  `{DC67E480-C3CB-49F8-8232-60B0C2056C8E}`, ProgID `OneNote.Application.15`).
+
 ## Experiment 1: positioned write (all succeeded)
 
 One `UpdatePageContent` call inserted the following. Coordinates are in points
