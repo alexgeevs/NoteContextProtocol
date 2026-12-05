@@ -48,7 +48,12 @@ and writes allowed in one test section only.
   wildcards. The **last** matching rule wins.
 - `read: false` hides a notebook or section completely.
 - `write` lists the allowed operations: `create_section`, `create_page`, `insert`,
-  `delete_inserted`, or `"*"` for all.
+  `delete_inserted`, or `"*"` for all of these.
+- `delete` (deleting existing content, pages and sections) is separate: `"*"` never includes it.
+  **Never add it yourself.** The user switches it on in the settings window, which asks them to type a
+  confirmation.
+- Optional: `importFolders` (folders that files may be inserted from; default Downloads, Desktop,
+  Documents, Pictures and `%LOCALAPPDATA%\NCP\inbox`) and `maxImportMB` (default 200).
 - Optional: `outputDir`, `backupDir`, `logDir`. These default to folders under `%LOCALAPPDATA%\NCP`.
 
 ## 5. Register the server with the user's MCP client

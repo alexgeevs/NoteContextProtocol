@@ -13,7 +13,7 @@ function Get-NcpTypeface([string]$Family, [bool]$Bold, [bool]$Italic) {
     if (-not $script:Typefaces.ContainsKey($key)) {
         $weight = if ($Bold) { [Windows.FontWeights]::Bold } else { [Windows.FontWeights]::Normal }
         $style = if ($Italic) { [Windows.FontStyles]::Italic } else { [Windows.FontStyles]::Normal }
-        $script:Typefaces[$key] = New-Object Windows.Media.Typeface((New-Object Windows.Media.FontFamily("$Family, Segoe UI")), $style, $weight, [Windows.FontStretches]::Normal)
+        $script:Typefaces[$key] = New-Object Windows.Media.Typeface((New-Object Windows.Media.FontFamily("$(($Family -replace '[^\p{L}\p{N} \-]', '').Trim()), Segoe UI")), $style, $weight, [Windows.FontStretches]::Normal)
     }
     return $script:Typefaces[$key]
 }

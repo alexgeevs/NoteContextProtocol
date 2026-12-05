@@ -43,20 +43,26 @@ Working as of 05/12/2026, for both reading and writing pages.
 | `insert_image` | Insert an image byte-for-byte, with no recompression |
 | `insert_text` | A typed text box: paragraphs, bullets, numbering, **bold**, *italic*, `code`, or OneNote HTML |
 | `delete_inserted` | Delete only something NCP itself inserted |
+| `delete_content` | Delete existing content, pages or sections. **Off unless you switch on *Delete anything*** for that place |
 | `list_changes` | The change log |
 
 Coordinates are page points (1/72 inch) measured from the page's top-left corner, with y increasing downwards.
 
 ## Safety model
-- **Handwriting is never written, moved or deleted.** Placing content over ink needs the user's
-  explicit approval (`user_approved`).
+- **Handwriting is never written or moved.** Placing content over ink, or deleting it, needs the
+  user's agreement and then a click on *Allow once* in a window on their PC, every time.
+- **Files come only from your own folders.** Inserted files must be in Downloads, Desktop,
+  Documents, Pictures or NCP's inbox (`importFolders` in the config), never AppData, `.ssh` or
+  network paths, so a model cannot copy private files into a synced notebook.
 - **Overlaps and duplicates are refused** unless the model says the overlap is intended. It is
   told where free space starts. Files are tracked by SHA-256.
 - **Backups.** Every write first saves the page's full XML, including images and ink, then
   records the change in an append-only log. `tools/Backup-NcpNotebooks.ps1` makes a full
   `.onepkg` backup of every open notebook.
-- **Deletes are limited to NCP's own insertions,** tracked in a registry. Anything else is
-  refused.
+- **Deletes are limited to NCP's own insertions,** tracked in a registry, unless you switch on
+  *Delete anything* for a notebook or section in the settings window, which asks you to type a
+  confirmation. `"*"` never includes it. Deleted pages and sections go to OneNote's recycle bin,
+  and whole pages or sections must be named exactly by the model.
 - **Permissions per notebook/section** in `config/ncp.config.json`. A location can be hidden,
   read-only, or allow only some write operations.
 - **Local only.** The server runs on your PC and talks to its client over stdin/stdout. Nothing

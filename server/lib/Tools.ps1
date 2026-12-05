@@ -133,8 +133,8 @@ function Invoke-NcpTool([string]$Name, $Arguments) {
         'list_notebooks' { return Invoke-NcpListNotebooks }
         'list_pages' { return Invoke-NcpListPages (Get-NcpArg $Arguments 'section_id') }
         'search_pages' { return Invoke-NcpSearch (Get-NcpArg $Arguments 'query') (Get-NcpArg $Arguments 'scope_id' '') ([string](Get-NcpArg $Arguments 'match' 'all_words')) }
-        'sync' { $id = Get-NcpArg $Arguments 'id'; Invoke-NcpSync $id; return @{ text = (ConvertTo-NcpJson @{ synced = $id; note = 'OneNote syncs in the background; large changes may take a moment to arrive.' }) } }
-        'read_page' { return Invoke-NcpReadPage (Get-NcpArg $Arguments 'page_id') ([bool](Get-NcpArg $Arguments 'include_ink_items' $false)) }
+        'sync' { $id = [string](Get-NcpArg $Arguments 'id'); $l = (Get-NcpLocationIndex)[$id]; $ok = $l -and ((Get-NcpPermission $script:Config $l.notebook $l.section).read -or ($l.kind -eq 'notebook' -and @((Get-NcpLocationIndex).Values | Where-Object { $_.kind -eq 'section' -and $_.notebook -eq $l.notebook -and (Get-NcpPermission $script:Config $_.notebook $_.section).read }).Count)); if (-not $ok) { throw 'Unknown or hidden location id.' }; Invoke-NcpSync $id; return @{ text = (ConvertTo-NcpJson @{ synced = $id; note = 'OneNote syncs in the background; large changes may take a moment to arrive.' }) } }
+        'read_page' { return Invoke-NcpReadPage (Get-NcpArg $Arguments 'page_id') ((Get-NcpBool $Arguments 'include_ink_items' $false)) }
         'get_page_text' { return Invoke-NcpPageText (Get-NcpArg $Arguments 'page_id') }
         'export_page_files' { return Invoke-NcpExportFiles (Get-NcpArg $Arguments 'page_id') (Get-NcpArg $Arguments 'kinds' @('file', 'image', 'printout')) }
         'print_page' { return Invoke-NcpPrintPage $Arguments }
@@ -146,6 +146,7 @@ function Invoke-NcpTool([string]$Name, $Arguments) {
         'insert_image' { return Invoke-NcpInsertImage $Arguments }
         'insert_text' { return Invoke-NcpInsertText $Arguments }
         'delete_inserted' { return Invoke-NcpDeleteInserted $Arguments }
+        'delete_content' { return Invoke-NcpDeleteContent $Arguments }
         'list_changes' { return Invoke-NcpListChanges $Arguments }
         default { throw "Unknown tool: $Name" }
     }
@@ -324,7 +325,7 @@ function Invoke-NcpExportFiles([string]$PageId, $Kinds) {
 
 function Invoke-NcpPrintPage($Arguments) {
     $pageId = Get-NcpArg $Arguments 'page_id'
-    $grid = [bool](Get-NcpArg $Arguments 'grid' $true); $boxes = [bool](Get-NcpArg $Arguments 'boxes' $true)
+    $grid = (Get-NcpBool $Arguments 'grid' $true); $boxes = (Get-NcpBool $Arguments 'boxes' $true)
     $inline = [string](Get-NcpArg $Arguments 'inline' 'overview')
     $loc = Get-NcpAccessiblePage $pageId
     $model = Get-NcpModelFor $pageId
@@ -384,7 +385,7 @@ function Invoke-NcpRenderArea($Arguments) {
     $pageId = Get-NcpArg $Arguments 'page_id'
     $rect = @{ x = [double](Get-NcpArg $Arguments 'x'); y = [double](Get-NcpArg $Arguments 'y'); w = [double](Get-NcpArg $Arguments 'w'); h = [double](Get-NcpArg $Arguments 'h') }
     if ($rect.w -le 0 -or $rect.h -le 0) { throw 'w and h must be positive (page points).' }
-    $grid = [bool](Get-NcpArg $Arguments 'grid' $true); $inline = [bool](Get-NcpArg $Arguments 'inline' $true)
+    $grid = (Get-NcpBool $Arguments 'grid' $true); $inline = (Get-NcpBool $Arguments 'inline' $true)
     $loc = Get-NcpAccessiblePage $pageId
     $model = Get-NcpModelFor $pageId
     $r = $script:Config.render

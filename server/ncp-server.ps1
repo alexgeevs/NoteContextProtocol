@@ -21,7 +21,7 @@ foreach ($t in $script:NcpTools) {
     $write = $script:NcpWriteTools -contains $t
     $t.annotations = [ordered]@{
         readOnlyHint = (-not $write) -or $t.name -eq 'list_changes'
-        destructiveHint = ($t.name -eq 'delete_inserted')
+        destructiveHint = ($t.name -in 'delete_inserted', 'delete_content')
         idempotentHint = (-not $write)
         openWorldHint = $false
     }
@@ -63,7 +63,7 @@ function Invoke-NcpRequest($Request) {
                 protocolVersion = $version
                 capabilities = [ordered]@{ tools = [ordered]@{ listChanged = $false } }
                 serverInfo = [ordered]@{ name = 'ncp-onenote'; version = $script:ServerVersion }
-                instructions = 'OneNote access through the desktop app, including handwriting. Coordinates are page points (1/72 inch) from the page top-left. Typical flow: list_notebooks -> list_pages -> read_page -> print_page -> render_area for detail. Writing: follow the user''s existing notebook structure and naming; look at the page (print_page) before choosing coordinates; check the before/after images each write returns. Handwriting can never be written, moved or deleted, and only content this server inserted can be deleted.'
+                instructions = 'OneNote access through the desktop app, including handwriting. Coordinates are page points (1/72 inch) from the page top-left. Typical flow: list_notebooks -> list_pages -> read_page -> print_page -> render_area for detail. Writing: follow the user''s existing notebook structure and naming; look at the page (print_page) before choosing coordinates; check the before/after images each write returns. Handwriting is never written or moved; covering or deleting it needs the user''s agreement and their confirmation in a window on their PC. delete_inserted removes only unchanged content this server inserted; delete_content works only where the user switched on deleting.'
             }
         }
         'ping' { return @{} }
@@ -93,6 +93,7 @@ while ($true) {
     if (-not $line.Trim()) { continue }
     $request = $null
     try { $request = ConvertFrom-NcpJson $line } catch { Send-NcpError $null -32700 'Parse error'; continue }
+    if ($request -isnot [Collections.IDictionary]) { Send-NcpError $null -32600 'Invalid Request'; continue }
     $hasId = $request.ContainsKey('id')
     $id = if ($hasId) { $request['id'] } else { $null }
     if (-not $request.ContainsKey('method')) { continue }   # a response to us; we send no requests

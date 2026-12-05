@@ -108,12 +108,16 @@ function Get-NcpLocationIndex {
     foreach ($nb in $doc.SelectNodes('//one:Notebook', $ns)) {
         $index[$nb.ID] = @{ kind = 'notebook'; id = $nb.ID; name = $nb.name; notebook = $nb.name; section = ''; node = $nb }
         foreach ($sec in $nb.SelectNodes('.//one:Section', $ns)) {
+            # Deleted content (OneNote's recycle bin) is invisible to every tool, so it cannot escape
+            # the rules that hid it, nor be deleted for good.
+            if ($sec.isInRecycleBin -eq 'true' -or $sec.isDeletedPages -eq 'true' -or $sec.SelectSingleNode('ancestor::one:SectionGroup[@isRecycleBin=''true'' or @name=''OneNote_RecycleBin'']', $ns)) { continue }
             $groups = @(); $p = $sec.ParentNode
             while ($p -and $p.LocalName -eq 'SectionGroup') { $groups = , $p.name + $groups; $p = $p.ParentNode }
             $secPath = (@($groups) + $sec.name) -join '/'
             $index[$sec.ID] = @{ kind = 'section'; id = $sec.ID; name = $sec.name; notebook = $nb.name; section = $secPath; notebookId = $nb.ID; node = $sec }
             $order = 0
             foreach ($pg in $sec.SelectNodes('one:Page', $ns)) {
+                if ($pg.isInRecycleBin -eq 'true') { continue }
                 $index[$pg.ID] = @{ kind = 'page'; id = $pg.ID; name = $pg.name; notebook = $nb.name; section = $secPath; notebookId = $nb.ID; sectionId = $sec.ID; order = $order; level = [int]$pg.pageLevel; node = $pg }
                 $order++
             }

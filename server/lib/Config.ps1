@@ -7,6 +7,10 @@ $script:NcpDefaultConfig = @{
     backupDir   = (Join-Path $env:LOCALAPPDATA 'NCP\backups')
     logDir      = (Join-Path $env:LOCALAPPDATA 'NCP\logs')
     syncOnFirstUse = $true
+    # insert_file / insert_image / insert_pdf only accept files inside these folders.
+    # (Not AppData, .ssh and the like, and never network paths.) Add more in the config file.
+    importFolders = @('%USERPROFILE%\Downloads', '%USERPROFILE%\Desktop', '%USERPROFILE%\Documents', '%USERPROFILE%\Pictures', '%LOCALAPPDATA%\NCP\inbox')
+    maxImportMB = 200
     render      = @{
         maxImageEdge   = 1568   # px; long edge of any image returned to a model
         minStrokePx    = 2.0    # thinnest ink stroke must be at least this wide in tiles
@@ -41,10 +45,18 @@ function Import-NcpConfig([string]$Path) {
         $overlay = ConvertFrom-NcpJson ([IO.File]::ReadAllText($Path))
     }
     $cfg = Merge-NcpHashtable $script:NcpDefaultConfig $overlay
+    if ($Path -and -not (Test-Path -LiteralPath $Path)) {
+        # Fail closed: a missing config file hides everything rather than exposing every notebook.
+        $cfg.permissions = @(); $cfg.configMissing = $true
+    }
+    foreach ($r in @($cfg.permissions)) {
+        if ($r['read'] -isnot [bool]) { throw "Config error: 'read' must be true or false (scope '$($r['scope'])')." }
+    }
     foreach ($key in 'outputDir', 'backupDir', 'logDir') {
         $cfg[$key] = [Environment]::ExpandEnvironmentVariables([string]$cfg[$key])
         [void][IO.Directory]::CreateDirectory($cfg[$key])
     }
+    [void][IO.Directory]::CreateDirectory((Join-Path $env:LOCALAPPDATA 'NCP\inbox'))
     $cfg.configPath = $Path
     return $cfg
 }
@@ -53,9 +65,9 @@ function Update-NcpConfigIfChanged {
     # Re-reads the config file when it has changed (e.g. saved by tools\NcpSettings.ps1), so
     # permission changes apply without restarting the MCP client. A broken file keeps the old config.
     $p = $script:Config.configPath
-    if (-not $p -or -not (Test-Path -LiteralPath $p)) { return }
-    $stamp = (Get-Item -LiteralPath $p).LastWriteTimeUtc
-    if ($null -eq $script:ConfigStamp) { $script:ConfigStamp = $stamp; return }
+    if (-not $p) { return }
+    $stamp = if (Test-Path -LiteralPath $p) { [string](Get-Item -LiteralPath $p).LastWriteTimeUtc.Ticks } else { 'missing' }
+    if ($null -eq $script:ConfigStamp) { $script:ConfigStamp = $stamp; return }   # startup: just loaded
     if ($stamp -eq $script:ConfigStamp) { return }
     $extra = @{}; if (Get-Variable -Name Remote -Scope Script -ValueOnly -ErrorAction SilentlyContinue) { $extra.RemotePolicy = $true }
     try { $script:Config = Import-NcpConfig $p @extra; $script:ConfigStamp = $stamp; if (Get-Command Write-NcpLog -ErrorAction SilentlyContinue) { Write-NcpLog 'config reloaded' } }
@@ -80,5 +92,8 @@ function Get-NcpPermission($Config, [string]$Notebook, [string]$Section) {
 function Test-NcpWriteAllowed($Config, [string]$Notebook, [string]$Section, [string]$Operation) {
     $perm = Get-NcpPermission $Config $Notebook $Section
     if (-not $perm.read) { return $false }
+    # "*" means every ordinary write. Deleting existing content ('delete') must always be listed
+    # explicitly, so it is never granted by accident.
+    if ($Operation -eq 'delete') { return $perm.write -contains 'delete' }
     return ($perm.write -contains '*') -or ($perm.write -contains $Operation)
 }

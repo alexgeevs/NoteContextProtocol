@@ -8,6 +8,7 @@ param(
     [string]$ConfigPath = (Join-Path (Split-Path $PSScriptRoot -Parent) 'config\ncp.config.json'),
     [string]$SnapshotPath = '',  # testing aid: render the window to a PNG and exit
     [int]$SnapshotTab = 0,
+    [switch]$SelfTestDelete,    # testing aid: drive the delete confirmation dialog
     [switch]$SelfTest           # testing aid: check that saving would not change any effective permission
 )
 $ErrorActionPreference = 'Stop'
@@ -15,8 +16,9 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 $lib = Join-Path (Split-Path $PSScriptRoot -Parent) 'server\lib'
 . (Join-Path $lib 'Json.ps1'); . (Join-Path $lib 'Config.ps1'); . (Join-Path $lib 'OneNoteCom.ps1')
 
-$Ops = @('create_section', 'create_page', 'insert', 'delete_inserted')
-$OpCols = @{ create_section = 'CS'; create_page = 'CP'; insert = 'INS'; delete_inserted = 'DEL' }
+$Ops = @('create_section', 'create_page', 'insert', 'delete_inserted', 'delete')
+$OrdinaryOps = @('create_section', 'create_page', 'insert', 'delete_inserted')   # what "*" grants; never 'delete'
+$OpCols = @{ create_section = 'CS'; create_page = 'CP'; insert = 'INS'; delete_inserted = 'DEL'; delete = 'DELX' }
 
 # ---------- data ----------
 
@@ -48,7 +50,7 @@ function Get-NcpRuleMode($Rule) {
 
 $script:Table = New-Object System.Data.DataTable 'perm'
 foreach ($c in 'Key', 'Kind', 'Notebook', 'Path', 'Name', 'Mode', 'Effective') { [void]$script:Table.Columns.Add($c, [string]) }
-foreach ($c in 'CS', 'CP', 'INS', 'DEL') { [void]$script:Table.Columns.Add($c, [bool]) }
+foreach ($c in 'CS', 'CP', 'INS', 'DEL', 'DELX') { [void]$script:Table.Columns.Add($c, [bool]) }
 $script:Extra = @()        # rules this editor does not manage (custom wildcards): kept as they are
 $script:RawConfig = $null
 $script:Dirty = $false
@@ -79,7 +81,7 @@ function Import-NcpEditorState {
         if ($rule) {
             $row.Mode = Get-NcpRuleMode $rule
             $w = @($rule['write'])
-            foreach ($op in $Ops) { $row[$OpCols[$op]] = ($w -contains '*') -or ($w -contains $op) }
+            foreach ($op in $Ops) { $row[$OpCols[$op]] = ($w -contains $op) -or ($op -ne 'delete' -and $w -contains '*') }
         } else {
             $row.Mode = if ($isDefault) { 'Read only' } else { 'Inherit' }
             foreach ($op in $Ops) { $row[$OpCols[$op]] = $false }
@@ -128,9 +130,9 @@ function Update-NcpEffective {
         foreach ($row in $script:Table.Rows) {
             $perm = if ($row.Kind -eq 'default') { Get-NcpPermission $cfg '*' '*' } else { Get-NcpPermission $cfg $row.Notebook $row.Path }
             $w = @($perm.write)
-            $short = @{ create_section = 'sections'; create_page = 'pages'; insert = 'insert'; delete_inserted = 'delete own' }
+            $short = @{ create_section = 'sections'; create_page = 'pages'; insert = 'insert'; delete_inserted = 'delete own'; delete = 'DELETE ANYTHING' }
             $row.Effective = if (-not $perm.read) { 'hidden' } elseif ($w.Count -eq 0) { 'read only' }
-                elseif ($w -contains '*' -or @($Ops | Where-Object { $w -notcontains $_ }).Count -eq 0) { 'read + all writes' }
+                elseif ($w -contains '*' -or @($OrdinaryOps | Where-Object { $w -notcontains $_ }).Count -eq 0) { 'read + all writes' + $(if ($w -contains 'delete') { ' + DELETE ANYTHING' }) }
                 else { 'read + ' + ((@($w | ForEach-Object { $short[$_] })) -join ', ') }
         }
     } finally { $script:Busy = $false }
@@ -163,7 +165,7 @@ function Save-NcpEditorState {
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:sys="clr-namespace:System;assembly=mscorlib"
-        Title="NCP: who can read and write your notes" Width="1080" Height="720"
+        Title="NCP: who can read and write your notes" Width="1220" Height="740"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#FBFAF7">
   <Window.Resources>
     <x:Array x:Key="Modes" Type="sys:String">
@@ -188,7 +190,7 @@ function Save-NcpEditorState {
     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
       <TextBlock FontSize="20" FontWeight="SemiBold" Text="Permissions"/>
       <TextBlock Foreground="#6B6760" TextWrapping="Wrap" Margin="0,4,0,0"
-        Text="Set a default for everything, then override it for a notebook or a single section. 'Inherit' means: use the notebook's setting, or the default. Handwriting can never be written, moved or deleted, whatever is set here."/>
+        Text="Set a default for everything, then override it for a notebook or a single section. 'Inherit' means: use the notebook's setting, or the default. Handwriting is never written or moved. 'Delete anything' is off unless you switch it on (you will be asked to type a confirmation), and deleting handwriting still needs your OK each time."/>
       <TextBlock x:Name="PathText" Foreground="#6B6760" Margin="0,4,0,0"/>
     </StackPanel>
     <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="False">
@@ -214,7 +216,7 @@ function Save-NcpEditorState {
         </Style>
       </DataGrid.RowStyle>
       <DataGrid.Columns>
-        <DataGridTextColumn Header="Notebook / section" Binding="{Binding Name}" IsReadOnly="True" Width="*"/>
+        <DataGridTextColumn Header="Notebook / section" Binding="{Binding Name}" IsReadOnly="True" Width="*" MinWidth="230"/>
         <DataGridTemplateColumn Header="Access" Width="130">
           <DataGridTemplateColumn.CellTemplate>
             <DataTemplate>
@@ -233,6 +235,8 @@ function Save-NcpEditorState {
           <CheckBox Style="{StaticResource OpBox}" IsChecked="{Binding INS, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
         <DataGridTemplateColumn Header="Delete own inserts" Width="120"><DataGridTemplateColumn.CellTemplate><DataTemplate>
           <CheckBox Style="{StaticResource OpBox}" IsChecked="{Binding DEL, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+        <DataGridTemplateColumn Width="115"><DataGridTemplateColumn.Header><TextBlock Text="Delete anything" Foreground="#B3261E" FontWeight="SemiBold" ToolTip="Lets the AI delete existing content, pages and sections (to the recycle bin, after a backup). Off by default; handwriting still needs your OK each time."/></DataGridTemplateColumn.Header><DataGridTemplateColumn.CellTemplate><DataTemplate>
+          <CheckBox Style="{StaticResource OpBox}" IsChecked="{Binding DELX, UpdateSourceTrigger=PropertyChanged}"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
         <DataGridTextColumn Header="Result" Binding="{Binding Effective}" IsReadOnly="True" Width="260">
           <DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="Foreground" Value="#6B6760"/><Setter Property="VerticalAlignment" Value="Center"/></Style></DataGridTextColumn.ElementStyle>
         </DataGridTextColumn>
@@ -302,7 +306,48 @@ try { Import-NcpEditorState }
 catch { [void][Windows.MessageBox]::Show("Could not read OneNote or the config file:`n$($_.Exception.Message)", 'NCP'); exit 1 }
 $script:Window = $win
 $grid.ItemsSource = $script:Table.DefaultView
-$script:Table.add_ColumnChanged({ param($s, $e) if ($e.Column.ColumnName -ne 'Effective') { Update-NcpEffective } })
+function Confirm-NcpDelete([string]$Where, [string]$Word) {
+    # Small modal window: the user must type $Word exactly to allow deleting.
+    [xml]$dx = @"
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Allow deleting?" Width="500" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize" FontFamily="Segoe UI" FontSize="13" Background="#FBFAF7">
+  <StackPanel Margin="18">
+    <TextBlock FontSize="16" FontWeight="SemiBold" Foreground="#B3261E" Text="Allow the AI to delete content?"/>
+    <TextBlock x:Name="Body" TextWrapping="Wrap" Margin="0,8,0,0"/>
+    <TextBlock x:Name="Ask" TextWrapping="Wrap" Margin="0,12,0,4" FontWeight="SemiBold"/>
+    <TextBox x:Name="Answer" Padding="4"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+      <Button x:Name="Ok" Content="Allow deleting" Padding="14,5" Margin="0,0,8,0" IsEnabled="False"/>
+      <Button x:Name="Cancel" Content="Cancel" Padding="14,5" IsCancel="True" IsDefault="True"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
+"@
+    $d = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $dx))
+    if ($script:Window -and $script:Window.IsVisible) { $d.Owner = $script:Window } else { $d.WindowStartupLocation = 'CenterScreen' }
+    $d.FindName('Body').Text = "This lets an AI delete existing notes in $Where, including content you wrote yourself, whole pages and sections. Deleted pages and sections go to OneNote's recycle bin, and a backup is taken first. Handwriting still needs your explicit OK each time. Prompt injection hidden in a note, PDF or email could try to misuse this."
+    $d.FindName('Ask').Text = "To confirm, type:  $Word"
+    $box = $d.FindName('Answer'); $ok = $d.FindName('Ok')
+    $box.add_TextChanged({ $ok.IsEnabled = ($box.Text -ceq $Word) }.GetNewClosure())
+    $ok.add_Click({ $d.DialogResult = $true }.GetNewClosure())
+    $d.add_ContentRendered({ [void]$box.Focus() }.GetNewClosure())
+    $script:LastDialog = $d
+    return [bool]$d.ShowDialog()
+}
+
+$script:Table.add_ColumnChanged({ param($s, $e)
+    if ($e.Column.ColumnName -eq 'DELX' -and -not $script:Busy -and [bool]$e.ProposedValue) {
+        $row = $e.Row
+        $where = if ($row.Kind -eq 'default') { 'ALL notebooks (unless a notebook or section overrides it)' } elseif ($row.Kind -eq 'notebook') { "the whole notebook '$($row.Notebook)'" } else { "the section '$($row.Notebook)/$($row.Path)'" }
+        $word = if ($row.Kind -eq 'default') { 'delete everything' } elseif ($row.Kind -eq 'notebook') { "delete $($row.Notebook)" } else { 'delete ' + ($row.Path -split '/')[-1] }
+        if (-not (Confirm-NcpDelete $where $word)) {
+            $script:Window.Dispatcher.BeginInvoke([Action] { $row['DELX'] = $false }.GetNewClosure()) | Out-Null
+            return
+        }
+    }
+    if ($e.Column.ColumnName -ne 'Effective') { Update-NcpEffective }
+})
 Update-NcpPreview; $status.Text = 'Loaded'
 
 $win.FindName('SaveBtn').add_Click({
@@ -396,6 +441,35 @@ $win.FindName('OpenBackupBtn').add_Click({ Start-Process explorer.exe "/select,`
 $win.FindName('OpenImagesBtn').add_Click({ Start-Process explorer.exe "/select,`"$($logGrid.SelectedItem.Row.After)`"" })
 $win.FindName('LogRefreshBtn').add_Click({ Import-NcpLog })
 Import-NcpLog
+if ($SelfTestDelete) {
+    $row = @($script:Table.Rows | Where-Object { $_.Kind -eq 'section' -and $_.Path -eq 'NCP Test' })[0]
+    $results = @()
+    foreach ($case in @(@{ text = 'delete NCP Test'; expect = $true }, @{ text = 'delete ncp test'; expect = $false })) {
+        $timer = New-Object Windows.Threading.DispatcherTimer; $timer.Interval = [TimeSpan]::FromMilliseconds(600)
+        $script:Case = $case; $script:Timer = $timer
+        $timer.add_Tick({
+            $script:Timer.Stop(); $d = $script:LastDialog; $c = $script:Case
+            $d.FindName('Answer').Text = $c.text
+            $script:OkEnabled = $d.FindName('Ok').IsEnabled
+            if ($c.expect -and $SnapshotPath) {
+                $d.UpdateLayout(); $src = [Windows.PresentationSource]::FromVisual($d); [double]$sc = $src.CompositionTarget.TransformToDevice.M11
+                $rtb = [Windows.Media.Imaging.RenderTargetBitmap]::new([int]($d.ActualWidth * $sc), [int]($d.ActualHeight * $sc), 96 * $sc, 96 * $sc, [Windows.Media.PixelFormats]::Pbgra32)
+                $rtb.Render($d.Content); $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb)); $fs = [IO.File]::Create($SnapshotPath); $enc.Save($fs); $fs.Close()
+            }
+            if ($script:OkEnabled) { $d.DialogResult = $true } else { $d.Close() }
+        })
+        $timer.Start()
+        $row['DELX'] = $true
+        # let the BeginInvoke revert run
+        $win.Dispatcher.Invoke([Action] {}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $results += "typed '$($case.text)': OK button enabled=$($script:OkEnabled), delete now=$($row['DELX']) (expected $($case.expect))"
+        $row['DELX'] = $false
+    }
+    $results
+    $rules = Get-NcpEditorRules
+    "rules saved with delete after reset: " + [bool](@($rules | Where-Object { @($_.write) -contains 'delete' }).Count)
+    exit 0
+}
 if ($SelfTest) {
     # Effective permission of every row under the file as it is, vs. under the rules Save would write.
     $orig = @{ permissions = @(); }; if ($script:RawConfig -and $script:RawConfig.ContainsKey('permissions')) { $orig.permissions = @($script:RawConfig['permissions']) }
@@ -405,8 +479,8 @@ if ($SelfTest) {
     foreach ($row in $script:Table.Rows) {
         if ($row.Kind -eq 'default') { continue }
         $a = Get-NcpPermission $orig $row.Notebook $row.Path; $b = Get-NcpPermission $new $row.Notebook $row.Path
-        $wa = @($a.write); if ($wa -contains '*') { $wa = $Ops }
-        $wb = @($b.write); if ($wb -contains '*') { $wb = $Ops }
+        $wa = @($a.write); if ($wa -contains '*') { $wa = @($OrdinaryOps) + @($wa | Where-Object { $_ -eq 'delete' }) }
+        $wb = @($b.write); if ($wb -contains '*') { $wb = @($OrdinaryOps) + @($wb | Where-Object { $_ -eq 'delete' }) }
         if ($a.read -ne $b.read -or (($wa | Sort-Object) -join ',') -ne (($wb | Sort-Object) -join ',')) { $bad++; "MISMATCH $($row.Notebook)/$($row.Path): file=$($a.read)/$($wa -join ',') save=$($b.read)/$($wb -join ',')" }
     }
     "rows checked: $($script:Table.Rows.Count - 1), mismatches: $bad"

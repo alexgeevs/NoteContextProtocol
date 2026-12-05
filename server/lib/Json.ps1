@@ -52,3 +52,12 @@ function Get-NcpArg($Arguments, [string]$Name, $Default = $null) {
     if ($null -ne $Arguments -and $Arguments.ContainsKey($Name) -and $null -ne $Arguments[$Name]) { return $Arguments[$Name] }
     return $Default
 }
+
+function Get-NcpBool($Arguments, [string]$Name, [bool]$Default = $false) {
+    # Strict: only a JSON true/false counts. Strings such as "false" or "yes" are rejected, so a
+    # sloppy or hostile caller cannot turn a safety switch on by accident.
+    $v = Get-NcpArg $Arguments $Name $null
+    if ($null -eq $v) { return $Default }
+    if ($v -is [bool]) { return $v }
+    throw "$Name must be true or false (got $($v.GetType().Name))."
+}

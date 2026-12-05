@@ -3,7 +3,9 @@
 # Write side: create sections/pages, insert PDFs (attachment + printout), files, images and text
 # at chosen coordinates. Every write: permission check -> overlap/duplicate checks -> page backup
 # -> write -> read back and verify -> change log entry -> before/after images of the change area.
-# Handwriting is never written, moved or deleted. Only objects this server inserted can be deleted.
+# Handwriting is never written or moved. By default only objects this server inserted can be deleted;
+# delete_content deletes other content only where the user switched on the separate 'delete'
+# permission, and handwriting additionally needs user_approved.
 
 $script:NcpWriteOps = @('create_section', 'create_page', 'insert', 'delete_inserted')
 
@@ -44,7 +46,7 @@ function Backup-NcpPage([string]$PageId, [string]$Reason) {
     [void][IO.Directory]::CreateDirectory($dir)
     $sha = [Security.Cryptography.SHA1]::Create()
     $h = (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($PageId)) | Select-Object -First 4 | ForEach-Object { $_.ToString('x2') }) -join '')
-    $path = Join-Path $dir ('{0}-{1}-{2}.xml' -f (Get-Date -Format 'HHmmss'), $Reason, $h)
+    $path = Join-Path $dir ('{0}-{1}-{2}-{3}.xml' -f (Get-Date -Format 'HHmmss-fff'), $Reason, $h, [Guid]::NewGuid().ToString('N').Substring(0, 6))
     [IO.File]::WriteAllText($path, $xml, [Text.Encoding]::UTF8)
     return $path
 }
@@ -53,6 +55,65 @@ function Get-NcpFileSha256([string]$Path) {
     $s = [Security.Cryptography.SHA256]::Create()
     $fs = [IO.File]::OpenRead($Path)
     try { return (($s.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) -join '') } finally { $fs.Close() }
+}
+
+# ---------- page object helpers ----------
+
+function Get-NcpTopNode([Xml.XmlDocument]$Doc, [string]$Id) {
+    foreach ($c in $Doc.DocumentElement.ChildNodes) { if ($c -is [Xml.XmlElement] -and $c.GetAttribute('objectID') -eq $Id) { return $c } }
+    return $null
+}
+
+function Test-NcpHasInk([Xml.XmlNode]$Node) {
+    return ($Node.LocalName -like 'Ink*') -or ($null -ne $Node.SelectSingleNode('.//*[starts-with(local-name(), ''Ink'')]'))
+}
+
+function Get-NcpFingerprint([Xml.XmlNode]$Node) {
+    # Content of an object, ignoring where it sits and OneNote's volatile bookkeeping, so a later
+    # edit by the user (typing, ink, resizing contents) is detected before delete_inserted.
+    $c = $Node.CloneNode($true)
+    foreach ($n in @($c.SelectNodes('.//*[local-name()=''Position'' or local-name()=''Size'' or local-name()=''CallbackID'']'))) { [void]$n.ParentNode.RemoveChild($n) }
+    foreach ($n in @($c.SelectNodes('descendant-or-self::*'))) { foreach ($a in 'lastModifiedTime', 'creationTime', 'lastModifiedBy', 'author', 'authorInitials', 'lastModifiedByInitials', 'selected', 'pathCache') { [void]$n.RemoveAttribute($a) } }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    return (($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($c.OuterXml)) | ForEach-Object { $_.ToString('x2') }) -join '')
+}
+
+# ---------- user consent ----------
+
+function Confirm-NcpUser([string]$Action, [string]$Where, [string]$Details) {
+    # Asks the person at this PC in a desktop window, which the model cannot answer for them.
+    # The model's own user_approved flag is necessary but never sufficient. No answer within
+    # 2 minutes, or no desktop, means no.
+    if ($script:NcpConsentOverride) { return (& $script:NcpConsentOverride $Action $Where $Details) }   # tests only
+    try {
+        Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+        $w = New-Object Windows.Window
+        $w.Title = 'NCP: an AI wants to change your handwriting'; $w.Width = 520; $w.SizeToContent = 'Height'
+        $w.WindowStartupLocation = 'CenterScreen'; $w.Topmost = $true; $w.ResizeMode = 'NoResize'
+        $w.FontFamily = 'Segoe UI'; $w.FontSize = 13
+        $sp = New-Object Windows.Controls.StackPanel; $sp.Margin = '18'
+        $h = New-Object Windows.Controls.TextBlock; $h.Text = $Action; $h.FontSize = 16; $h.FontWeight = 'SemiBold'; $h.Foreground = '#B3261E'; $h.TextWrapping = 'Wrap'
+        $b = New-Object Windows.Controls.TextBlock; $b.TextWrapping = 'Wrap'; $b.Margin = '0,8,0,0'
+        $b.Text = "Where: $Where`n$Details`n`nOnly allow this if you asked the AI to do it. A backup is taken first. This window closes as 'Deny' after 2 minutes."
+        $row = New-Object Windows.Controls.StackPanel; $row.Orientation = 'Horizontal'; $row.HorizontalAlignment = 'Right'; $row.Margin = '0,14,0,0'
+        $allow = New-Object Windows.Controls.Button; $allow.Content = 'Allow once'; $allow.Padding = '14,5'; $allow.Margin = '0,0,8,0'
+        $deny = New-Object Windows.Controls.Button; $deny.Content = 'Deny'; $deny.Padding = '14,5'; $deny.IsDefault = $true; $deny.IsCancel = $true
+        $allow.add_Click({ $w.DialogResult = $true }.GetNewClosure())
+        [void]$row.Children.Add($allow); [void]$row.Children.Add($deny)
+        [void]$sp.Children.Add($h); [void]$sp.Children.Add($b); [void]$sp.Children.Add($row); $w.Content = $sp
+        $timer = New-Object Windows.Threading.DispatcherTimer; $timer.Interval = [TimeSpan]::FromMinutes(2)
+        $timer.add_Tick({ $timer.Stop(); $w.Close() }.GetNewClosure()); $timer.Start()
+        $ok = [bool]$w.ShowDialog(); $timer.Stop()
+    } catch { Write-NcpLog "consent window failed: $_"; $ok = $false }
+    Write-NcpChange ([ordered]@{ op = 'consent'; action = $Action; where = $Where; allowed = $ok })
+    return $ok
+}
+
+function Assert-NcpHandwritingConsent($Arguments, [string]$Action, [string]$Where, [string]$Details) {
+    if (-not (Get-NcpBool $Arguments 'user_approved' $false)) {
+        throw "$Action affects handwriting. Ask the user first; if they agree, retry with user_approved: true, and they will then be asked to confirm in a window on their PC."
+    }
+    if (-not (Confirm-NcpUser $Action $Where $Details)) { throw 'The user did not confirm this in the NCP window on their PC (denied or no answer within 2 minutes). Nothing was changed.' }
 }
 
 # ---------- location / permission helpers ----------
@@ -86,7 +147,7 @@ function Resolve-NcpPlacement($Arguments, $Model) {
     $x = Get-NcpArg $Arguments 'x' $null; $y = Get-NcpArg $Arguments 'y' $null
     $x = if ($null -eq $x) { 36.0 } else { [double]$x }
     $y = if ($null -eq $y) { Get-NcpFreeY $Model } else { [double]$y }
-    if ($x -lt 0 -or $y -lt 0) { throw 'x and y must be >= 0 (page points from the top-left).' }
+    if ($x -lt 0 -or $y -lt 0 -or $x -gt 20000 -or $y -gt 200000) { throw 'x must be 0-20000 and y 0-200000 (page points from the top-left).' }
     return @{ x = $x; y = $y }
 }
 
@@ -96,10 +157,14 @@ function Test-NcpPlacement($Model, $Rect, $Arguments) {
     $ink = @($hits | Where-Object { $_.kind -eq 'ink' })
     $other = @($hits | Where-Object { $_.kind -ne 'ink' })
     $free = Get-NcpFreeY $Model
-    if ($ink.Count -and -not [bool](Get-NcpArg $Arguments 'user_approved' $false)) {
-        throw ("The target area ({0:N0},{1:N0} {2:N0}x{3:N0} pt) overlaps {4} handwriting drawing(s). Handwriting must not be covered without the user's explicit permission: ask the user, then retry with user_approved=true, or choose a free area (free space starts at y={5})." -f $Rect.x, $Rect.y, $Rect.w, $Rect.h, $ink.Count, $free)
+    if ($ink.Count -and -not (Get-NcpBool $Arguments 'user_approved' $false)) {
+        throw ("The target area ({0:N0},{1:N0} {2:N0}x{3:N0} pt) overlaps {4} handwriting drawing(s). Handwriting must not be covered without the user's explicit permission: ask the user, then retry with user_approved=true (they will be asked to confirm on their PC), or choose a free area (free space starts at y={5})." -f $Rect.x, $Rect.y, $Rect.w, $Rect.h, $ink.Count, $free)
     }
-    if ($other.Count -and -not [bool](Get-NcpArg $Arguments 'allow_overlap' $false)) {
+    if ($ink.Count -and -not (Get-NcpBool $Arguments 'dry_run' $false)) {
+        Assert-NcpHandwritingConsent $Arguments 'Cover handwriting with new content' "page '$($Model.title)'" ("Area: x {0:N0}, y {1:N0}, {2:N0} x {3:N0} pt, over {4} handwriting drawing(s)." -f $Rect.x, $Rect.y, $Rect.w, $Rect.h, $ink.Count)
+        $script:NcpInkConsent = $true
+    }
+    if ($other.Count -and -not (Get-NcpBool $Arguments 'allow_overlap' $false)) {
         $list = ($other | Select-Object -First 6 | ForEach-Object { "$($_.kind) at $([int]$_.x),$([int]$_.y) $([int]$_.w)x$([int]$_.h)" }) -join '; '
         throw ("The target area overlaps existing content: {0}. Choose another position (free space starts at y={1}) or pass allow_overlap=true if the overlap is intended." -f $list, $free)
     }
@@ -281,12 +346,13 @@ function Test-NcpInsertedImages([string]$PageId, $ModelAfter, $NewIds, [double]$
 function Invoke-NcpInsert([string]$PageId, $Arguments, [string]$Kind, [scriptblock]$Build) {
     # $Build receives ($Model, $Placement, $Z) and returns @{ rect; chunks = string[] (XML fragments, one UpdatePageContent each); details; expectDpi; sources }
     $loc = Get-NcpWritablePage $PageId 'insert'
+    $script:NcpInkConsent = $false
     $docBefore = Get-NcpPageXml $PageId
     $modelBefore = Get-NcpPageModel $docBefore
     $place = Resolve-NcpPlacement $Arguments $modelBefore
     $plan = & $Build $modelBefore $place (Get-NcpNextZ $modelBefore)
     $warnings = @(Test-NcpPlacement $modelBefore $plan.rect $Arguments)
-    if ([bool](Get-NcpArg $Arguments 'dry_run' $false)) {
+    if ((Get-NcpBool $Arguments 'dry_run' $false)) {
         return @{ text = (ConvertTo-NcpJson ([ordered]@{ dryRun = $true; page = $modelBefore.title; wouldOccupy = $plan.rect; details = $plan.details; warnings = $warnings })) }
     }
     $backup = Backup-NcpPage $PageId "before-$Kind"
@@ -296,10 +362,26 @@ function Invoke-NcpInsert([string]$PageId, $Arguments, [string]$Kind, [scriptblo
     $modelAfter = Get-NcpPageModel $docAfter
     $idsAfter = Get-NcpTopIds $docAfter
     $new = @{}; foreach ($k in $idsAfter.Keys) { if (-not $idsBefore.ContainsKey($k)) { $new[$k] = $idsAfter[$k] } }
+    # What actually landed may be bigger than planned (e.g. HTML font sizes). If it covers
+    # handwriting without the user's confirmation, take it out again.
+    $inkBefore = @($modelBefore.items | Where-Object { $_.kind -eq 'ink' })
+    if ($inkBefore.Count -and -not $script:NcpInkConsent) {
+        foreach ($it in @($modelAfter.items | Where-Object { $new.ContainsKey($_.id) })) {
+            if (@(Get-NcpOverlaps $inkBefore @{ x = $it.x; y = $it.y; w = $it.w; h = $it.h }).Count) {
+                foreach ($k in $new.Keys) { try { Invoke-NcpCom { (Get-NcpOneNote).DeletePageContent($PageId, $k, [DateTime]::MinValue, $true) } | Out-Null } catch { } }
+                Write-NcpChange ([ordered]@{ op = "insert_$Kind"; pageId = $PageId; notebook = $loc.notebook; section = $loc.section; page = $modelBefore.title; reverted = 'covered handwriting'; backup = $backup })
+                throw 'The inserted content turned out larger than planned and covered handwriting, so it was removed again. Use a smaller size or a free area.'
+            }
+        }
+    }
     $checks = Test-NcpInsertedImages $PageId $modelAfter $new $plan.expectDpi
     # Registry: only these objects may later be deleted by delete_inserted.
     $reg = Get-NcpRegistry
-    foreach ($k in $new.Keys) { $reg.objects[$k] = [ordered]@{ pageId = $PageId; element = $new[$k]; kind = $Kind; at = [DateTime]::UtcNow.ToString('o') } }
+    foreach ($k in $new.Keys) {
+        $node = Get-NcpTopNode $docAfter $k
+        if (-not $node -or (Test-NcpHasInk $node)) { continue }
+        $reg.objects[$k] = [ordered]@{ pageId = $PageId; element = $new[$k]; kind = $Kind; fingerprint = (Get-NcpFingerprint $node); at = [DateTime]::UtcNow.ToString('o') }
+    }
     foreach ($s in @($plan.sources)) {
         if (-not $s) { continue }
         $list = @(); if ($reg.files.ContainsKey($s.sha256)) { $list = @($reg.files[$s.sha256]) }
@@ -324,10 +406,11 @@ function Invoke-NcpInsert([string]$PageId, $Arguments, [string]$Kind, [scriptblo
 function Test-NcpDuplicateFile([string]$Path, $Arguments, [string]$PageId) {
     $sha = Get-NcpFileSha256 $Path
     $name = [IO.Path]::GetFileName($Path)
-    if (-not [bool](Get-NcpArg $Arguments 'allow_duplicate' $false)) {
+    if (-not (Get-NcpBool $Arguments 'allow_duplicate' $false)) {
         $reg = Get-NcpRegistry
         if ($reg.files.ContainsKey($sha)) {
-            $where = (@($reg.files[$sha]) | ForEach-Object { "$($_.notebook)/$($_.section) > '$($_.page)'" }) -join '; '
+            $seen = @(@($reg.files[$sha]) | Where-Object { (Get-NcpPermission $script:Config $_.notebook $_.section).read })
+            $where = if ($seen.Count) { ($seen | ForEach-Object { "$($_.notebook)/$($_.section) > '$($_.page)'" }) -join '; ' } else { 'a location you cannot see' }
             throw "This exact file was already inserted by this server at: $where. Not inserting a duplicate (pass allow_duplicate=true only if the user wants a second copy)."
         }
         $model = Get-NcpModelFor $PageId
@@ -337,10 +420,35 @@ function Test-NcpDuplicateFile([string]$Path, $Arguments, [string]$PageId) {
     return @{ sha256 = $sha; name = $name }
 }
 
+function Get-NcpImportRoots {
+    # Folders files may be inserted from (config importFolders), plus the remote inbox if any.
+    $roots = @(@($script:Config.importFolders) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables([string]$_)).TrimEnd('\') })
+    if ($script:RemoteInbox) { $roots += [IO.Path]::GetFullPath($script:RemoteInbox).TrimEnd('\') }
+    return $roots
+}
+
 function Resolve-NcpLocalFile([string]$Path) {
+    # Only files inside the configured import folders can be inserted, so a model (or a prompt
+    # injection) cannot copy arbitrary local files (keys, browser data, documents) into a notebook
+    # that syncs to the cloud. Model-supplied paths are not environment-expanded.
     if (-not $Path) { throw 'path is required.' }
-    $full = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($Path))
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { throw "File not found: $full" }
+    $roots = @(Get-NcpImportRoots)
+    $allowed = "Files can only be inserted from these folders: $($roots -join '; '). Ask the user to put the file there, or to add a folder (importFolders in the NCP config)."
+    if ($Path -match '^(\\\\|//)' -or $Path -notmatch '^[A-Za-z]:[\\/]' -or $Path.Contains('%')) { throw "Give the file's absolute local path (C:\...). $allowed" }
+    $full = [IO.Path]::GetFullPath($Path)
+    $root = $roots | Where-Object { $full.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+    if (-not $root) { throw $allowed }
+    $file = [IO.FileInfo]::new($full)
+    if (-not $file.Exists) { throw "File not found in the import folder: $full" }
+    # No links out of the folder: the file and every folder between it and the root must be real.
+    if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Links are not accepted: $full" }
+    $d = $file.Directory
+    while ($d -and $d.FullName.TrimEnd('\').Length -ge $root.Length) {
+        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Links are not accepted: $($d.FullName)" }
+        $d = $d.Parent
+    }
+    $maxMb = [double]$script:Config.maxImportMB
+    if ($maxMb -gt 0 -and $file.Length -gt $maxMb * 1MB) { throw ("The file is {0:N0} MB; the limit is {1} MB (maxImportMB in the config)." -f ($file.Length / 1MB), $maxMb) }
     return $full
 }
 
@@ -350,14 +458,16 @@ function Invoke-NcpInsertPdf($Arguments) {
     $pageId = Get-NcpArg $Arguments 'page_id'
     $path = Resolve-NcpLocalFile (Get-NcpArg $Arguments 'path')
     if ([IO.Path]::GetExtension($path) -ne '.pdf') { throw 'insert_pdf needs a .pdf file; use insert_file for other types.' }
-    $attach = [bool](Get-NcpArg $Arguments 'attach' $true)
-    $printout = [bool](Get-NcpArg $Arguments 'printout' $true)
+    $attach = (Get-NcpBool $Arguments 'attach' $true)
+    $printout = (Get-NcpBool $Arguments 'printout' $true)
     if (-not $attach -and -not $printout) { throw 'Nothing to insert: attach and printout are both false.' }
     $dpi = [double](Get-NcpArg $Arguments 'dpi' 300)
     if ($dpi -lt 150 -or $dpi -gt 600) { throw 'dpi must be between 150 and 600.' }
     $fmt = [string](Get-NcpArg $Arguments 'image_format' 'png')
     $widthArg = [double](Get-NcpArg $Arguments 'width' 0)
     $gap = [double](Get-NcpArg $Arguments 'page_gap' 12)
+    if ($gap -lt 0 -or $gap -gt 500) { throw 'page_gap must be between 0 and 500 points.' }
+    if ($widthArg -lt 0 -or $widthArg -gt 2000) { throw 'width must be between 0 and 2000 points.' }
     $source = $null
     $null = Get-NcpWritablePage $pageId 'insert'
     $source = Test-NcpDuplicateFile $path $Arguments $pageId
@@ -418,6 +528,7 @@ function Invoke-NcpInsertImage($Arguments) {
     $null = Get-NcpWritablePage $pageId 'insert'
     $source = Test-NcpDuplicateFile $path $Arguments $pageId
     $w = [double](Get-NcpArg $Arguments 'width' 0)
+    if ($w -lt 0 -or $w -gt 2000) { throw 'width must be between 0 and 2000 points.' }
     if ($w -le 0) {
         # Native size from the image's own dpi, capped to a sensible page width.
         $nativeDpi = if ($bmp.DpiX -gt 1) { $bmp.DpiX } else { 96 }
@@ -474,6 +585,8 @@ function Invoke-NcpInsertText($Arguments) {
     if (-not $text -and -not $html) { throw 'Give text (plain, with optional - bullets and **bold**) or html.' }
     $w = [double](Get-NcpArg $Arguments 'width' 480)
     $fontSize = [double](Get-NcpArg $Arguments 'font_size' 11)
+    if ($w -lt 40 -or $w -gt 2000 -or $fontSize -lt 4 -or $fontSize -gt 96) { throw 'width must be 40-2000 points and font_size 4-96.' }
+    if (([string](Get-NcpArg $Arguments 'text' '')).Length + ([string](Get-NcpArg $Arguments 'html' '')).Length -gt 100000) { throw 'Text is limited to 100,000 characters per insert.' }
     if ($html) {
         $oes = (($html -replace "`r`n", "`n") -split "`n" | ForEach-Object { "<one:OE><one:T><![CDATA[$($_ -replace ']]>', ']]&gt;')]]></one:T></one:OE>" }) -join ''
         $plain = ConvertFrom-NcpOneNoteHtml $html
@@ -495,7 +608,7 @@ function Invoke-NcpCreateSection($Arguments) {
     if (-not $name -or $name -match '[\\/:*?"<>|#%]') { throw 'Give a section name without \ / : * ? " < > | # %.' }
     $doc = Get-NcpHierarchyXml '' 3
     $ns = New-NcpNs $doc
-    $parent = $doc.SelectSingleNode("//*[@ID='$parentId']")
+    $parent = $null; foreach ($n in $doc.SelectNodes('//*[@ID]')) { if ($n.GetAttribute('ID') -ceq $parentId) { $parent = $n; break } }
     if (-not $parent -or $parent.LocalName -notin 'Notebook', 'SectionGroup') { throw 'parent_id must be a notebook or section group ID (see list_notebooks).' }
     $nb = $parent; while ($nb.LocalName -ne 'Notebook') { $nb = $nb.ParentNode }
     $groups = @(); $p = $parent; while ($p.LocalName -eq 'SectionGroup') { $groups = , $p.name + $groups; $p = $p.ParentNode }
@@ -525,7 +638,7 @@ function Invoke-NcpCreatePage($Arguments) {
     Invoke-NcpAutoSync $sec.notebookId
     $siblings = @($index.Values | Where-Object { $_.kind -eq 'page' -and $_.sectionId -eq $sectionId })
     $dup = @($siblings | Where-Object { $_.name.Trim() -ieq $title })
-    if ($dup.Count -and -not [bool](Get-NcpArg $Arguments 'allow_duplicate' $false)) { throw "A page titled '$title' already exists in this section (id $($dup[0].id)). Use it, or pass allow_duplicate=true if the user wants a second page." }
+    if ($dup.Count -and -not (Get-NcpBool $Arguments 'allow_duplicate' $false)) { throw "A page titled '$title' already exists in this section (id $($dup[0].id)). Use it, or pass allow_duplicate=true if the user wants a second page." }
     if ($afterId -and -not ($siblings | Where-Object { $_.id -eq $afterId })) { throw 'after_page_id must be a page in the same section.' }
     if ($level -lt 0 -or $level -gt 3) { throw 'level must be 1, 2 or 3 (0 = same as the page it follows, or 1).' }
     $app = Get-NcpOneNote; $pageId = ''
@@ -565,9 +678,14 @@ function Invoke-NcpDeleteInserted($Arguments) {
         # Delete a whole page: only if this server created it.
         if (-not $reg.pages.ContainsKey($pageId)) { throw 'Only pages created by this server can be deleted. This page was not.' }
         $loc = Get-NcpWritablePage $pageId 'delete_inserted'
-        $model = Get-NcpModelFor $pageId
-        $foreign = @($model.items | Where-Object { $_.kind -notin 'title', 'outline' -and -not $reg.objects.ContainsKey($_.id) })
-        if ($foreign.Count) { throw "The page now holds $($foreign.Count) item(s) not inserted by this server (for example the user's handwriting); not deleting it." }
+        $doc = Get-NcpPageXml $pageId
+        $foreign = 0
+        foreach ($c in $doc.DocumentElement.ChildNodes) {
+            if ($c -isnot [Xml.XmlElement] -or -not $c.GetAttribute('objectID') -or $c.LocalName -eq 'Title') { continue }
+            $id = $c.GetAttribute('objectID')
+            if (-not $reg.objects.ContainsKey($id) -or (Test-NcpHasInk $c) -or ($reg.objects[$id].fingerprint -and $reg.objects[$id].fingerprint -ne (Get-NcpFingerprint $c))) { $foreign++ }
+        }
+        if ($foreign) { throw "The page now holds $foreign item(s) not inserted by this server or changed since (for example the user's typing or handwriting); not deleting it." }
         $backup = Backup-NcpPage $pageId 'before-delete-page'
         Invoke-NcpCom { $app.DeleteHierarchy($pageId, [DateTime]::MinValue, $false) } | Out-Null   # to the notebook recycle bin
         $reg.pages.Remove($pageId); Save-NcpRegistry $reg
@@ -577,6 +695,11 @@ function Invoke-NcpDeleteInserted($Arguments) {
     if (-not $reg.objects.ContainsKey($objectId)) { throw 'Only objects inserted by this server can be deleted. This object was not (or was already deleted).' }
     if ($reg.objects[$objectId].pageId -ne $pageId) { throw 'That object belongs to a different page.' }
     $loc = Get-NcpWritablePage $pageId 'delete_inserted'
+    $node = Get-NcpTopNode (Get-NcpPageXml $pageId) $objectId
+    if (-not $node) { throw 'That object is no longer on the page.' }
+    if (Test-NcpHasInk $node) { throw 'That object now contains handwriting, so delete_inserted will not remove it.' }
+    $fp = $reg.objects[$objectId].fingerprint
+    if ($fp -and $fp -ne (Get-NcpFingerprint $node)) { throw 'That object has been changed since this server inserted it (probably by the user), so delete_inserted will not remove it.' }
     $modelBefore = Get-NcpModelFor $pageId
     $obj = $modelBefore.items | Where-Object { $_.id -eq $objectId } | Select-Object -First 1
     $backup = Backup-NcpPage $pageId 'before-delete'
@@ -590,11 +713,92 @@ function Invoke-NcpDeleteInserted($Arguments) {
     return @{ text = (ConvertTo-NcpJson ([ordered]@{ deleted = $objectId; backup = $backup; images = [ordered]@{ before = $ba.before.path; after = $ba.after.path } })); images = @($ba.before.path, $ba.after.path) }
 }
 
+function Invoke-NcpDeleteContent($Arguments) {
+    # Deletes existing content, whoever made it. Needs the 'delete' permission, which is never
+    # implied by "*". Pages and sections go to the notebook's recycle bin; page objects are backed
+    # up first. Handwriting additionally needs user_approved. Names must be confirmed for pages
+    # and sections so a wrong ID cannot delete the wrong thing.
+    $app = Get-NcpOneNote
+    $sectionId = [string](Get-NcpArg $Arguments 'section_id' '')
+    $pageId = [string](Get-NcpArg $Arguments 'page_id' '')
+    $objectIds = @(@(Get-NcpArg $Arguments 'object_ids' @()) | ForEach-Object { [string]$_ } | Where-Object { $_ })
+    $confirm = [string](Get-NcpArg $Arguments 'confirm_name' '')
+    $dry = (Get-NcpBool $Arguments 'dry_run' $false)
+    $inkXPath = './/*[starts-with(local-name(), ''Ink'')]'
+    $denied = { param($loc) "Deleting is not allowed in '$($loc.notebook)/$($loc.section)'. It must be switched on by the user in the NCP settings window." }
+
+    if ($sectionId) {
+        if ($pageId -or $objectIds.Count) { throw 'Give section_id alone, or page_id (with optional object_ids).' }
+        $loc = (Get-NcpLocationIndex)[$sectionId]
+        if (-not $loc -or $loc.kind -ne 'section') { throw "Section not found: $sectionId" }
+        if (-not (Get-NcpPermission $script:Config $loc.notebook $loc.section).read) { throw 'This location is not readable under the current configuration.' }
+        if (-not (Test-NcpWriteAllowed $script:Config $loc.notebook $loc.section 'delete')) { throw (& $denied $loc) }
+        # Every page in it must also be deletable (a section never spans scopes, but be explicit).
+        if ($confirm -cne $loc.name) { throw "To delete a section, set confirm_name to its exact name ('$($loc.name)')." }
+        $pages = @((Get-NcpLocationIndex).Values | Where-Object { $_.kind -eq 'page' -and $_.sectionId -eq $sectionId })
+        $inkPages = @($pages | Where-Object { $null -ne (Get-NcpPageXml $_.id).DocumentElement.SelectSingleNode($inkXPath) })
+        if ($dry) { return @{ text = (ConvertTo-NcpJson ([ordered]@{ dryRun = $true; wouldDelete = 'section'; name = $loc.name; pages = $pages.Count; pagesWithHandwriting = $inkPages.Count })) } }
+        if ($inkPages.Count) { Assert-NcpHandwritingConsent $Arguments 'Delete a section with handwriting' "$($loc.notebook)/$($loc.section)" "$($pages.Count) page(s), $($inkPages.Count) with handwriting, go to the OneNote recycle bin." }
+        $backups = @(foreach ($p in $pages) { Backup-NcpPage $p.id 'before-delete-section' })
+        Invoke-NcpCom { $app.DeleteHierarchy($sectionId, [DateTime]::MinValue, $false) } | Out-Null   # to the recycle bin
+        Write-NcpChange ([ordered]@{ op = 'delete_section'; sectionId = $sectionId; notebook = $loc.notebook; section = $loc.section; pages = $pages.Count; backups = $backups })
+        return @{ text = (ConvertTo-NcpJson ([ordered]@{ deleted = 'section'; name = $loc.name; pages = $pages.Count; backups = $backups; note = 'Moved to the notebook recycle bin; it can be restored from OneNote (Deleted Notes) for 60 days.' })) }
+    }
+
+    if (-not $pageId) { throw 'Give page_id (and object_ids to delete parts of the page), or section_id.' }
+    $loc = Get-NcpAccessiblePage $pageId
+    if (-not (Test-NcpWriteAllowed $script:Config $loc.notebook $loc.section 'delete')) { throw (& $denied $loc) }
+    if ($loc.node.ParentNode -and $loc.node.ParentNode.GetAttribute('readOnly') -eq 'true') { throw 'This section is read-only in OneNote.' }
+    $doc = Get-NcpPageXml $pageId
+    $ns = New-NcpNs $doc
+    $inkXPath = './/*[starts-with(local-name(), ''Ink'')]'
+
+    if (-not $objectIds.Count) {
+        if ($confirm -cne $loc.name) { throw "To delete a whole page, set confirm_name to its exact title ('$($loc.name)')." }
+        $hasInk = $null -ne $doc.DocumentElement.SelectSingleNode($inkXPath)
+        if ($dry) { return @{ text = (ConvertTo-NcpJson ([ordered]@{ dryRun = $true; wouldDelete = 'page'; title = $loc.name; hasHandwriting = $hasInk })) } }
+        if ($hasInk) { Assert-NcpHandwritingConsent $Arguments 'Delete a page with handwriting' "$($loc.notebook)/$($loc.section) > '$($loc.name)'" 'The whole page goes to the OneNote recycle bin.' }
+        $backup = Backup-NcpPage $pageId 'before-delete-page'
+        Invoke-NcpCom { $app.DeleteHierarchy($pageId, [DateTime]::MinValue, $false) } | Out-Null
+        Write-NcpChange ([ordered]@{ op = 'delete_page'; pageId = $pageId; page = $loc.name; notebook = $loc.notebook; section = $loc.section; backup = $backup })
+        return @{ text = (ConvertTo-NcpJson ([ordered]@{ deleted = 'page'; title = $loc.name; backup = $backup; note = 'Moved to the notebook recycle bin; it can be restored from OneNote (Deleted Notes).' })) }
+    }
+
+    # Parts of a page: only whole top-level objects (text boxes, images, printouts, files, drawings).
+    $targets = @()
+    foreach ($id in $objectIds) {
+        $node = $null
+        foreach ($c in $doc.DocumentElement.ChildNodes) { if ($c -is [Xml.XmlElement] -and $c.GetAttribute('objectID') -eq $id) { $node = $c } }
+        if (-not $node) { throw "Object $id is not a top-level object on this page (use read_page for IDs; titles cannot be deleted)." }
+        if ($node.LocalName -eq 'Title') { throw 'The page title cannot be deleted.' }
+        $isInk = $node.LocalName -like 'Ink*' -or $null -ne $node.SelectSingleNode($inkXPath)
+        $targets += @{ id = $id; kind = $node.LocalName; ink = $isInk }
+    }
+    $inkTargets = @($targets | Where-Object { $_.ink })
+    if ($dry) { return @{ text = (ConvertTo-NcpJson ([ordered]@{ dryRun = $true; wouldDelete = @($targets | ForEach-Object { [ordered]@{ id = $_.id; kind = $_.kind; handwriting = $_.ink } }) })) } }
+    if ($inkTargets.Count) { Assert-NcpHandwritingConsent $Arguments 'Delete handwriting' "$($loc.notebook)/$($loc.section) > '$($loc.name)'" "$($inkTargets.Count) of $($targets.Count) selected object(s) contain handwriting." }
+    $modelBefore = Get-NcpModelFor $pageId
+    $boxes = @($modelBefore.items | Where-Object { $_.id -in $objectIds })
+    $backup = Backup-NcpPage $pageId 'before-delete'
+    foreach ($t in $targets) { Invoke-NcpCom { $app.DeletePageContent($pageId, $t.id, [DateTime]::MinValue, $true) } | Out-Null }
+    $reg = Get-NcpRegistry; foreach ($t in $targets) { [void]$reg.objects.Remove($t.id) }; Save-NcpRegistry $reg
+    $modelAfter = Get-NcpModelFor $pageId
+    $rect = @{ x = 0; y = 0; w = 600; h = 400 }
+    if ($boxes.Count) {
+        $x0 = ($boxes | ForEach-Object { [double]$_.x } | Measure-Object -Minimum).Minimum; $y0 = ($boxes | ForEach-Object { [double]$_.y } | Measure-Object -Minimum).Minimum
+        $x1 = ($boxes | ForEach-Object { $_.x + $_.w } | Measure-Object -Maximum).Maximum; $y1 = ($boxes | ForEach-Object { $_.y + $_.h } | Measure-Object -Maximum).Maximum
+        $rect = @{ x = $x0; y = $y0; w = [Math]::Max(20, $x1 - $x0); h = [Math]::Max(20, $y1 - $y0) }
+    }
+    $ba = Invoke-NcpBeforeAfter $pageId $loc $modelBefore $modelAfter $rect 'delete'
+    Write-NcpChange ([ordered]@{ op = 'delete_content'; pageId = $pageId; page = $loc.name; notebook = $loc.notebook; section = $loc.section; objects = @($targets | ForEach-Object { [ordered]@{ id = $_.id; kind = $_.kind; handwriting = $_.ink } }); backup = $backup; rect = $rect; images = @($ba.before.path, $ba.after.path) })
+    return @{ text = (ConvertTo-NcpJson ([ordered]@{ deleted = @($targets | ForEach-Object { $_.id }); backup = $backup; images = [ordered]@{ before = $ba.before.path; after = $ba.after.path } })); images = @($ba.before.path, $ba.after.path) }
+}
+
 function Invoke-NcpListChanges($Arguments) {
     $n = [int](Get-NcpArg $Arguments 'limit' 20)
     $p = Join-Path $script:Config.logDir 'changes.jsonl'
     $lines = @(); if (Test-Path -LiteralPath $p) { $lines = @(Get-Content -LiteralPath $p -Tail $n -Encoding UTF8) }
-    $entries = @($lines | Where-Object { $_ } | ForEach-Object { ConvertFrom-NcpJson $_ })
+    $entries = @($lines | Where-Object { $_ } | ForEach-Object { ConvertFrom-NcpJson $_ } | Where-Object { -not $_['notebook'] -or (Get-NcpPermission $script:Config ([string]$_['notebook']) ([string]$(if ($_['section']) { $_['section'] } else { $_['path'] }))).read })
     return @{ text = (ConvertTo-NcpJson ([ordered]@{ log = $p; changes = $entries })) }
 }
 
@@ -604,7 +808,7 @@ $script:NcpPlacementProps = [ordered]@{
     x = @{ type = 'number'; description = 'Left edge in page points. Default 36.' }
     y = @{ type = 'number'; description = 'Top edge in page points. Default: just below all existing content.' }
     allow_overlap = @{ type = 'boolean'; description = 'Allow covering existing typed text/images/files (default false: refused with a suggested free position).' }
-    user_approved = @{ type = 'boolean'; description = 'Set only after the user has explicitly agreed to place content over their handwriting.' }
+    user_approved = @{ type = 'boolean'; description = 'Set only after the user has explicitly agreed to place content over their handwriting. They will then also be asked to confirm in a window on their PC.' }
     allow_duplicate = @{ type = 'boolean'; description = 'Insert even if this exact file was inserted before (default false).' }
     dry_run = @{ type = 'boolean'; description = 'Check permissions, placement and overlaps without writing.' }
 }
@@ -646,7 +850,7 @@ $script:NcpWriteTools = @(
     },
     [ordered]@{
         name = 'insert_file'
-        description = 'Attach any local file (shown as an icon) at chosen coordinates. For PDFs prefer insert_pdf.'
+        description = 'Attach a local file (shown as an icon) at chosen coordinates. Files must be in an allowed folder (Downloads, Desktop, Documents, Pictures or the NCP inbox by default). For PDFs prefer insert_pdf.'
         inputSchema = New-NcpPlacementSchema ([ordered]@{ page_id = @{ type = 'string' }; path = @{ type = 'string' } }) @('page_id', 'path')
     },
     [ordered]@{
@@ -663,6 +867,17 @@ $script:NcpWriteTools = @(
         name = 'delete_inserted'
         description = 'Delete something THIS SERVER inserted: an object (object_id from an insert result) or, with no object_id, a page this server created (only if it holds nothing else). Anything else, including all handwriting, cannot be deleted.'
         inputSchema = New-NcpSchema ([ordered]@{ page_id = @{ type = 'string' }; object_id = @{ type = 'string' } }) @('page_id')
+    },
+    [ordered]@{
+        name = 'delete_content'
+        description = 'Delete EXISTING content, whoever made it: top-level objects on a page (object_ids), a whole page (page_id + confirm_name = its title) or a section (section_id + confirm_name = its name). Off unless the user has switched on "Delete anything" for that location. Pages and sections go to the OneNote recycle bin; a backup is always taken first. Anything containing handwriting also needs user_approved (only after the user explicitly agreed) and the user''s confirmation in a window on their PC. Use dry_run first and tell the user exactly what will be deleted.'
+        inputSchema = New-NcpSchema ([ordered]@{
+            page_id = @{ type = 'string' }; section_id = @{ type = 'string' }
+            object_ids = @{ type = 'array'; items = @{ type = 'string' }; description = 'Top-level object IDs from read_page. Omit to delete the whole page.' }
+            confirm_name = @{ type = 'string'; description = 'Exact page title or section name, required to delete a whole page or section.' }
+            user_approved = @{ type = 'boolean'; description = 'Required when anything to be deleted contains handwriting; only after the user explicitly agreed. They will then also be asked to confirm in a window on their PC.' }
+            dry_run = @{ type = 'boolean'; description = 'Report what would be deleted without deleting.' }
+        })
     },
     [ordered]@{
         name = 'list_changes'
