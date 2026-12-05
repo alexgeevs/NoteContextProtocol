@@ -14,6 +14,16 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $here 'lib\Tools.ps1')
 . (Join-Path $here 'lib\Write.ps1')
 $script:NcpTools = @($script:NcpTools) + @($script:NcpWriteTools)
+# MCP tool annotations, so clients can auto-approve reads and flag writes.
+foreach ($t in $script:NcpTools) {
+    $write = $script:NcpWriteTools -contains $t
+    $t.annotations = [ordered]@{
+        readOnlyHint = (-not $write) -or $t.name -eq 'list_changes'
+        destructiveHint = ($t.name -eq 'delete_inserted')
+        idempotentHint = (-not $write)
+        openWorldHint = $false
+    }
+}
 
 if (-not $ConfigPath) { $ConfigPath = Join-Path (Split-Path -Parent $here) 'config\ncp.config.json' }
 $script:Config = Import-NcpConfig $ConfigPath
