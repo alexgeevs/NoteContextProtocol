@@ -14,8 +14,10 @@ The official OneNote connectors go through Microsoft Graph. However, NCP improve
 
 Working as of 05/12/2026, for both reading and writing pages.
 
+Most of the code is AI GENERATED!!! Be careful. While I can confirm it does work, and that several agents have done a red team pass of it, I cannot guarantee anything.
 
-####
+
+_Section of README by LLM:_
 ## What it can do
 **Read:** list notebooks, sections and pages; search (typed text, handwriting and text in images);
 read a page's text and layout; see a page as pictures, or zoom into any part; save attachments.
@@ -75,6 +77,7 @@ docs/     research notes        spikes/  early experiments
 ```
 
 
+_End of LLM README section_
 #####
 ## Contributing
 I do believe that helpful contributions will be beneficial.
